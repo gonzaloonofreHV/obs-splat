@@ -29,7 +29,7 @@ THEMES = {
         dim="#454b57",
         blue="#254add",
         sky="#709aff",
-        border="#dce0e7",
+        border="#d1d9e0",
     ),
     "dark": dict(
         bg="#0b0c0f",
@@ -38,7 +38,7 @@ THEMES = {
         dim="#bcc3d1",
         blue="#90afff",
         sky="#486aff",
-        border="#303540",
+        border="#3d444d",
     ),
 }
 
@@ -333,10 +333,24 @@ def _svg(width: int, height: int, label: str, body: str) -> str:
     )
 
 
+def _frame(width: int, height: int, t: dict[str, str]) -> str:
+    """GitHub's 1px border and 6px outer radius, even when the README scales the SVG."""
+    # Convert CSS pixels to viewBox units. Static renderers use the native-size attributes.
+    return (
+        "<style>@supports (width:calc(1px * (1px / 1px))){.frame{"
+        f"--px:calc({width}px / (100vw / 1px));"
+        "x:calc(.5 * var(--px));y:calc(.5 * var(--px));"
+        "width:calc(100% - var(--px));height:calc(100% - var(--px));"
+        "rx:calc(5.5 * var(--px));ry:calc(5.5 * var(--px))}}</style>"
+        f'<rect class="frame" x=".5" y=".5" width="{width - 1}" height="{height - 1}" rx="5.5" '
+        f'fill="{t["bg"]}" stroke="{t["border"]}" stroke-width="1" vector-effect="non-scaling-stroke"/>'
+    )
+
+
 def render_banner(g: Outliner, t: dict[str, str], art: str) -> str:
     blue = t["blue"]
     body = [
-        f'<rect x="1" y="1" width="1278" height="418" rx="16" fill="{t["bg"]}" stroke="{t["border"]}" stroke-width="2"/>',
+        _frame(1280, 420, t),
         f'<g transform="translate(600 0)">{art}</g>',
         _wordmark(t["fg"], 64, 52, 0.17),
         g.path("ObsSplat", 58, 214, 102, weight=540, tracking=-0.065, fill=t["fg"]),
@@ -361,10 +375,10 @@ def render_lucide_button(g: Outliner, key: str, theme_name: str) -> str:
     w = round(40 + text_w + 15.5)
     if primary:
         fg = t["bg"]
-        frame = f'<rect x="4" y="4" width="{w - 8}" height="36" rx="8" fill="{t["fg"]}"/>'
+        frame = f'<rect x="4" y="4" width="{w - 8}" height="36" rx="6" fill="{t["fg"]}"/>'
     else:
         fg = t["fg"]
-        frame = f'<rect x="4.5" y="4.5" width="{w - 9}" height="35" rx="7.5" stroke="{t["border"]}"/>'
+        frame = f'<rect x="4.5" y="4.5" width="{w - 9}" height="35" rx="5.5" stroke="{t["border"]}"/>'
     return (
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="44" viewBox="0 0 {w} 44" '
         f'fill="none" role="img" aria-label="{label}">\n'
@@ -381,7 +395,7 @@ def render_huggingface_button(g: Outliner, theme_name: str, label: str = "Huggin
     text_w = g.width(label, 14, family="sans", weight=500)
     w = round(42 + text_w + 15.5)
     t = THEMES[theme_name]
-    frame = f'<rect x="4.5" y="4.5" width="{w - 9}" height="35" rx="7.5" stroke="{t["border"]}"/>'
+    frame = f'<rect x="4.5" y="4.5" width="{w - 9}" height="35" rx="5.5" stroke="{t["border"]}"/>'
     fg = t["fg"]
     logo_paths = []
     for fill, d, evenodd in HF_LOGO_PATHS:
@@ -403,7 +417,7 @@ def render_comparison(g: Outliner, t: dict[str, str]) -> str:
     fg, dim, blue, line = (t[key] for key in ("fg", "dim", "blue", "border"))
     svg = [
         f"<defs>{_shades(blue)}</defs>",
-        f'<rect x=".5" y=".5" width="799" height="751" rx="12" fill="{t["bg"]}" stroke="{line}"/>',
+        _frame(800, 752, t),
         f'<path d="M32 405H768" stroke="{line}"/>',
     ]
 

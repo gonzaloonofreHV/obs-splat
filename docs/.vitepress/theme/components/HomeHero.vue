@@ -21,22 +21,20 @@ import { withBase } from 'vitepress'
 <style scoped>
 .lx-hero {
   --ink: #101113;
-  --blue: #254add;
   --paper: #fff;
-  --rule: #dce0e7;
+  --rule: #d1d9e0;
   container-type: inline-size;
   margin-bottom: 40px;
   background: var(--paper);
   border: 1px solid var(--rule);
-  border-radius: 12px;
+  border-radius: 6px;
   overflow: hidden;
 }
 
 .dark .lx-hero {
   --ink: #f7f8fa;
-  --blue: #90afff;
   --paper: #0b0c0f;
-  --rule: #303540;
+  --rule: #3d444d;
 }
 
 .lx-hero__layout {
@@ -54,7 +52,7 @@ import { withBase } from 'vitepress'
   align-items: center;
   gap: 10px;
   font: 500 13px/1.4 var(--vp-font-family-mono);
-  color: var(--blue);
+  color: var(--lx-perception);
 }
 
 .lx-hero__label span {
@@ -88,7 +86,7 @@ import { withBase } from 'vitepress'
   height: 38px;
   padding: 0 16px;
   border: 1px solid var(--rule);
-  border-radius: 8px;
+  border-radius: 6px;
   color: var(--ink);
   font-size: 14px;
   font-weight: 500;
@@ -102,8 +100,8 @@ import { withBase } from 'vitepress'
 }
 
 .lx-btn:is(:hover, :focus-visible) {
-  background: var(--blue);
-  border-color: var(--blue);
+  background: var(--lx-perception);
+  border-color: var(--lx-perception);
   color: var(--paper);
 }
 
