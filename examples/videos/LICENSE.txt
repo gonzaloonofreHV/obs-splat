@@ -1,0 +1,22 @@
+The sample video clips in this directory (and the corresponding preview images in
+docs/_static/readme/examples/) are derived from the held-out test split of the
+GoPro dataset (Seungjun Nah, Tae Hyun Kim, and Kyoung Mu Lee, "Deep Multi-scale
+Convolutional Neural Network for Dynamic Scene Deblurring", CVPR 2017):
+
+  https://seungjunnah.github.io/Datasets/gopro
+
+Source test sequences:
+- gopro_plate.mp4    <- test/GOPR0854_11_00 (frames 610..1082, stride 8)
+- gopro_street.mp4   <- test/GOPR0384_11_05 (frames 310..782, stride 8)
+- gopro_flowers.mp4  <- test/GOPR0396_11_00 (frames 310..782, stride 8)
+- gopro_plaza.mp4    <- test/GOPR0384_11_00 (frames 310..782, stride 8)
+
+Modifications: temporally subsampled from 240 fps to 30 fps (every 8th frame),
+spatially downsampled from 1280x720 to 240x136 (gopro_plate.mp4) and 160x90
+(gopro_street.mp4, gopro_flowers.mp4, gopro_plaza.mp4), and H.264-encoded for
+inference examples; preview images are cropped and upscaled ×8 with ObsSplat.
+
+License: Creative Commons Attribution 4.0 International (CC BY 4.0)
+  https://creativecommons.org/licenses/by/4.0/
+
+This data license is separate from the Apache-2.0 license of the ObsSplat code.

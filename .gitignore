@@ -1,0 +1,22 @@
+__pycache__/
+*.py[cod]
+build/
+dist/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.cache/
+
+# weights and media
+*.safetensors
+*.pt
+*.pth
+*.mp4
+!examples/videos/*.mp4
+*.mov
+*.MOV
+
+# documentation site
+docs/build/
+docs/node_modules/
+docs/.vitepress/cache/

@@ -1,0 +1,96 @@
+name: Publish documentation
+
+# Publishes the versioned site to the gh-pages branch (layout: docs/.vitepress/versions.ts).
+#   push to main       -> dev/
+#   release tag vX.Y.Z -> vX.Y/, and the site root when X.Y is the newest release line
+#   manual run         -> dev/ from the selected branch or tag, or with channel release
+#                         the same as a push of the selected tag vX.Y.Z
+on:
+  push:
+    branches: [main]
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+    # Inputs of the documentation build. Path filters do not apply to tags, which always publish.
+    paths:
+      - "docs/**"
+      - pyproject.toml
+      - .github/workflows/docs.yml
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: dev publishes the selected ref to dev/; release needs a tag vX.Y.Z as the selected ref
+        type: choice
+        options: [dev, release]
+        default: dev
+
+permissions: {}
+
+# The dev channel has one group, so its runs queue in order and only the newest waiting run is
+# kept. Each release tag has its own group, so a dev run never cancels a release. Runs of
+# different groups may push at the same time; push-gh-pages.sh places again on a rejected push.
+concurrency:
+  group: docs-publish-${{ (inputs.channel == 'release' || (github.event_name == 'push' && github.ref_type == 'tag')) && github.ref || 'dev' }}
+  cancel-in-progress: false
+
+env:
+  CHANNEL: ${{ inputs.channel || (github.ref_type == 'tag' && 'release' || 'dev') }}
+
+jobs:
+  build:
+    name: Build documentation
+    if: github.repository == 'latrixlabs/obs-splat'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read # check out the repository
+    steps:
+      - name: Check that a release is published from a release tag
+        if: env.CHANNEL == 'release'
+        run: |
+          if [[ $GITHUB_REF_TYPE != tag || ! $GITHUB_REF_NAME =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::channel release needs a release tag vX.Y.Z as the selected ref, not the $GITHUB_REF_TYPE $GITHUB_REF_NAME"
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          package-manager-cache: false
+      - name: Check that the tag matches pyproject.toml
+        if: env.CHANNEL == 'release'
+        run: test "v$(sed -n 's/^version = "\(.*\)"/\1/p' pyproject.toml)" = "$GITHUB_REF_NAME"
+      - name: Install the documentation dependencies
+        run: npm --prefix docs ci --ignore-scripts
+      - name: Build this version
+        run: node docs/scripts/publish.mjs "$CHANNEL" --out "$RUNNER_TEMP/docs-build"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: docs-build
+          path: ${{ runner.temp }}/docs-build
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    name: Publish to gh-pages
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write # push the gh-pages branch
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: docs-build
+          path: ${{ runner.temp }}/docs-build
+      - name: Place this version and push to gh-pages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash docs/scripts/push-gh-pages.sh "$CHANNEL" "$RUNNER_TEMP/docs-build" "$RUNNER_TEMP/site"

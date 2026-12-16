@@ -1,0 +1,38 @@
+# Multi-scale (x2/x4/x6/x8) continuous space-time fine-tuning for 120-240 fps HFR footage.
+# Usage:
+#   obssplat finetune --config examples/finetune_hfr_multiscale.toml \
+#       -w obssplat.safetensors --data ./hfr_dataset -o ./runs/hfr_multiscale
+
+weights = "obssplat.safetensors"
+out_dir = "runs/hfr_multiscale"
+data = "hfr_dataset"
+
+scales = [2, 4, 6, 8]
+frames = 14
+every = [4, 8]
+taus_per_interval = 3
+fps_mode = "hfr"
+
+steps = 15000
+batch = 8
+lr = 3e-5
+lr_min = 1e-6
+warmup = 1000
+ema_decay = 0.999
+loss_charbonnier = 1.0
+loss_mse = 10.0
+
+vram_preset = "auto"
+compile = true
+compile_mode = "default"
+workers = 8
+log_every = 50
+val_every = 2500
+val_at_start = true
+save_every = 1000
+export_every = 5000
+
+[degrade]
+preset = "real"
+codec = true
+exposure_factor = [0.5, 1.2]

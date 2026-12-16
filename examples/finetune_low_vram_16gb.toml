@@ -1,0 +1,34 @@
+# Consumer 12-16 GB GPU recipe using encoder + render activation checkpointing.
+# Peak allocated VRAM: ~13.4 GiB (16gb preset) or ~6.9 GiB (12gb preset) even at 53 targets.
+# Usage:
+#   obssplat finetune --config examples/finetune_low_vram_16gb.toml \
+#       -w obssplat.safetensors --data ./my_dataset -o ./runs/low_vram
+
+weights = "obssplat.safetensors"
+out_dir = "runs/low_vram"
+data = "my_dataset"
+
+scales = [4]
+frames = 14
+every = [1]
+fps_mode = "auto"
+
+steps = 3000
+batch = 8
+lr = 3e-5
+lr_min = 1e-6
+warmup = 300
+ema_decay = 0.999
+loss_charbonnier = 1.0
+loss_mse = 10.0
+
+vram_preset = "16gb"
+workers = 4
+log_every = 25
+val_every = 500
+val_at_start = true
+save_every = 500
+
+[degrade]
+preset = "real"
+codec = true

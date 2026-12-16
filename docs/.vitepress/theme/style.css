@@ -1,0 +1,699 @@
+/* LatrixLabs theme for the ObsSplat docs (palette and type from latrixlabs.com). */
+
+:root {
+  --lx-radius: 8px;
+  --lx-radius-sm: 4px;
+
+  --lx-blue-1: #1c4fa8;
+  --lx-green-1: #2f8a3c;
+  --lx-orange-1: #ec8a12;
+  --lx-red-1: #de1d02;
+  --lx-violet-1: #6d4bd8;
+  --lx-teal-1: #0f8f8a;
+  --lx-rose-1: #c2386b;
+  /* Perception red of the LatrixLabs brand: #de1d02 for marks on paper, #fe2e14 on stage. */
+  --lx-perception: #de1d02;
+  --lx-perception-soft: rgba(222, 29, 2, 0.08);
+  --lx-accent: var(--lx-perception);
+
+  --lx-grid: rgba(15, 15, 14, 0.07);
+  --lx-scroll-shadow: rgba(15, 15, 14, 0.1);
+
+  --vp-font-family-base: 'Geist Variable', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --vp-font-family-mono: 'Geist Mono Variable', ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
+
+  --vp-nav-logo-height: 24px;
+  --vp-sidebar-width: 288px;
+
+  --vp-c-bg: #ffffff;
+  --vp-c-bg-alt: #fafafa;
+  --vp-c-bg-elv: #ffffff;
+  --vp-c-bg-soft: #f4f4f5;
+
+  --vp-c-text-1: #0f0f0e;
+  --vp-c-text-2: rgba(15, 15, 14, 0.7);
+  --vp-c-text-3: rgba(15, 15, 14, 0.46);
+
+  --vp-c-border: rgba(15, 15, 14, 0.16);
+  --vp-c-divider: rgba(15, 15, 14, 0.08);
+  --vp-c-gutter: rgba(15, 15, 14, 0.06);
+
+  --vp-c-brand-1: #de1d02;
+  --vp-c-brand-2: #c41a02;
+  --vp-c-brand-3: #de1d02;
+  --vp-c-brand-soft: rgba(222, 29, 2, 0.08);
+
+  --vp-c-tip-1: #2f8a3c;
+  --vp-c-tip-2: #3d9c4a;
+  --vp-c-tip-3: #2f8a3c;
+  --vp-c-tip-soft: rgba(47, 138, 60, 0.1);
+
+  --vp-c-warning-1: #b3650c;
+  --vp-c-warning-2: #ec8a12;
+  --vp-c-warning-3: #ec8a12;
+  --vp-c-warning-soft: rgba(236, 138, 18, 0.12);
+
+  --vp-c-danger-1: #d0281c;
+  --vp-c-danger-2: #e0402f;
+  --vp-c-danger-3: #d0281c;
+  --vp-c-danger-soft: rgba(208, 40, 28, 0.1);
+
+  --vp-button-brand-border: transparent;
+  --vp-button-brand-text: #ffffff;
+  --vp-button-brand-bg: #de1d02;
+  --vp-button-brand-hover-border: transparent;
+  --vp-button-brand-hover-text: #ffffff;
+  --vp-button-brand-hover-bg: #c41a02;
+  --vp-button-brand-active-bg: #c41a02;
+
+  --vp-code-font-size: 0.875em;
+  --vp-code-color: #0f0f0e;
+  --vp-code-bg: rgba(15, 15, 14, 0.055);
+  --vp-code-block-bg: #f6f6f4;
+  --vp-code-block-divider-color: rgba(15, 15, 14, 0.08);
+  --vp-code-copy-code-bg: #ffffff;
+  --vp-code-copy-code-hover-bg: #ffffff;
+
+  --vp-custom-block-font-size: 15px;
+
+  --vp-sidebar-bg-color: var(--vp-c-bg);
+  --vp-nav-bg-color: var(--vp-c-bg);
+  --vp-local-nav-bg-color: var(--vp-c-bg);
+}
+
+/* Wider canvas only where the default theme's 1440px layout math still holds. */
+@media (min-width: 1600px) {
+  :root {
+    --vp-layout-max-width: 1600px;
+  }
+}
+
+.dark {
+  --lx-blue-1: #4f86e8;
+  --lx-green-1: #4cab5a;
+  --lx-orange-1: #f6a23a;
+  --lx-red-1: #fe2e14;
+  --lx-perception: #fe2e14;
+  --lx-perception-soft: rgba(254, 46, 20, 0.12);
+  --lx-violet-1: #9a80f0;
+  --lx-teal-1: #35b8b1;
+  --lx-rose-1: #ec6f9b;
+
+  --lx-grid: rgba(255, 255, 255, 0.065);
+  --lx-scroll-shadow: rgba(255, 255, 255, 0.14);
+
+  --vp-c-bg: #000000;
+  --vp-c-bg-alt: #060606;
+  --vp-c-bg-elv: #0b0b0b;
+  --vp-c-bg-soft: #111110;
+
+  --vp-c-text-1: #f6f5f3;
+  --vp-c-text-2: rgba(246, 245, 243, 0.7);
+  --vp-c-text-3: rgba(246, 245, 243, 0.46);
+
+  --vp-c-border: rgba(255, 255, 255, 0.18);
+  --vp-c-divider: rgba(255, 255, 255, 0.1);
+  --vp-c-gutter: rgba(255, 255, 255, 0.06);
+
+  --vp-c-brand-1: #fe2e14;
+  --vp-c-brand-2: #ff5a43;
+  --vp-c-brand-3: #fe2e14;
+  --vp-c-brand-soft: rgba(254, 46, 20, 0.12);
+
+  --vp-c-tip-1: #a3d68c;
+  --vp-c-tip-soft: rgba(76, 171, 90, 0.16);
+  --vp-c-warning-1: #f9c879;
+  --vp-c-warning-soft: rgba(246, 162, 58, 0.16);
+  --vp-c-danger-1: #f29a86;
+  --vp-c-danger-soft: rgba(236, 90, 74, 0.16);
+
+  --vp-button-brand-text: #ffffff;
+  --vp-button-brand-bg: #fe2e14;
+  --vp-button-brand-hover-text: #ffffff;
+  --vp-button-brand-hover-bg: #ff4a32;
+  --vp-button-brand-active-bg: #ff4a32;
+
+  --vp-code-color: #f6f5f3;
+  --vp-code-bg: rgba(255, 255, 255, 0.08);
+  --vp-code-block-bg: #0b0b0b;
+  --vp-code-block-divider-color: rgba(255, 255, 255, 0.08);
+  --vp-code-copy-code-bg: #111110;
+  --vp-code-copy-code-hover-bg: #111110;
+}
+
+/* Section accents. Every section carries the Perception red; the interface stays ink and the
+   accent colours small details: active indicators, link underlines, card icons and note rules. */
+.lx-tone-blue,
+.lx-tone-nvidia,
+.lx-tone-orange,
+.lx-tone-violet,
+.lx-tone-teal,
+.lx-tone-rose,
+.lx-tone-ink { --lx-accent: var(--lx-perception); }
+
+/* Row above the page title: breadcrumb on the left, "Copy page" on the right. */
+.lx-doc-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 28px;
+  margin-bottom: 12px;
+}
+
+body {
+  font-feature-settings: 'ss01' off;
+  text-rendering: optimizeLegibility;
+}
+
+::selection {
+  background: color-mix(in srgb, var(--vp-c-text-1) 16%, transparent);
+}
+
+/* ------------------------------------------------------------------ nav bar */
+
+/* Opaque full-width header with a single hairline, drawn above the bar's children. */
+.VPNav {
+  background-color: var(--vp-nav-bg-color);
+}
+
+.VPNav::after {
+  content: '';
+  position: absolute;
+  z-index: 2;
+  inset: auto 0 0;
+  height: 1px;
+  background-color: var(--vp-c-divider);
+  pointer-events: none;
+}
+
+.VPNav .VPNavBar .divider {
+  display: none;
+}
+
+/* Flyout menus (version switcher): a compact list hanging just below the bar. */
+.VPNav .VPNavBarMenuGroup .menu {
+  top: calc(var(--vp-nav-height) - 1px);
+  padding-top: 6px; /* keeps the pointer inside the flyout while crossing the gap */
+}
+
+.VPNav .VPNavBarMenuGroup .VPMenu {
+  min-width: 168px;
+  padding: 4px;
+  border-color: var(--vp-c-border);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.08);
+}
+
+.VPNav .VPNavBarMenuGroup .VPMenu .link {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  padding: 0 10px;
+  border-radius: var(--lx-radius-sm);
+  line-height: 32px;
+  font-weight: 450;
+}
+
+.VPNav .VPNavBarMenuGroup .VPMenu .link:hover {
+  color: var(--vp-c-text-1);
+  background-color: var(--vp-c-bg-soft);
+}
+
+.VPNav .VPNavBarMenuGroup .VPMenu .link[aria-current] {
+  font-weight: 600;
+}
+
+.VPNav .VPNavBarMenuGroup .button:hover .text,
+.VPNav .VPNavBarMenuLink:hover {
+  color: var(--vp-c-text-2);
+}
+
+/* Search: a bordered field the height of the buttons, starting on the content column's
+   left edge (sidebar + 64px). */
+@media (min-width: 768px) {
+  .VPNav .VPNavBarSearch .DocSearch-Button {
+    width: 240px;
+    height: 36px;
+    border: 1px solid var(--vp-c-border);
+    background-color: var(--vp-c-bg);
+  }
+
+  .VPNav .VPNavBarSearch .DocSearch-Button:hover {
+    border-color: var(--vp-c-text-3);
+    background-color: var(--vp-c-bg);
+  }
+
+  /* The default theme nudges the icon, the label and the keys by 1-2px to suit Inter.
+     With Geist those nudges push them off the centre line, so they are removed and the
+     key badge gets the same 6px inset on its top, bottom and right. */
+  .VPNav .VPNavBarSearch .DocSearch-Button {
+    padding: 0 6px 0 12px;
+  }
+
+  .VPNav .VPNavBarSearch .DocSearch-Search-Icon {
+    top: 0;
+  }
+
+  .VPNav .VPNavBarSearch .DocSearch-Button-Placeholder {
+    flex-grow: 1;
+    margin-top: 0;
+    line-height: 20px;
+    text-align: left;
+  }
+
+  .VPNav .VPNavBarSearch .DocSearch-Button-Container {
+    flex-grow: 1;
+  }
+
+  .VPNav .VPNavBarSearch .DocSearch-Button-Keys {
+    border-radius: var(--lx-radius-sm);
+    font-family: var(--vp-font-family-base);
+  }
+
+  .VPNav .VPNavBarSearch .DocSearch-Button-Key {
+    margin: 0;
+  }
+
+  .VPNav .VPNavBarSearch .DocSearch-Button-Key + .DocSearch-Button-Key {
+    padding-left: 4px;
+  }
+}
+
+@media (min-width: 960px) {
+  .VPNav .VPNavBar.has-sidebar .VPNavBarSearch {
+    padding-left: 64px;
+  }
+}
+
+/* The product name sits on the wordmark's baseline. As a flex item the logo's baseline
+   is its bottom edge; the wordmark's letters rest 46.875 / 200 of its height above
+   that, so the name is raised by the same amount. Independent of font metrics. */
+.VPNav .VPNavBarTitle .title,
+.VPNav .VPNavBarTitle.has-sidebar .title {
+  align-items: baseline;
+  padding-top: calc((var(--vp-nav-height) - var(--vp-nav-logo-height)) / 2);
+  border-bottom-color: transparent;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+}
+
+.VPNav .VPNavBarTitle .logo {
+  box-sizing: content-box;
+  margin-right: 12px;
+  padding-right: 12px;
+  border-right: 1px solid var(--vp-c-border);
+}
+
+.VPNav .VPNavBarTitle .title > span {
+  position: relative;
+  top: calc(var(--vp-nav-logo-height) * -0.234375);
+  line-height: 1;
+}
+
+.VPNav .VPNavBarMenuLink,
+.VPNav .VPNavBarMenuGroup .button {
+  font-size: 14px;
+  font-weight: 500;
+}
+
+/* ------------------------------------------------------------------ sidebar */
+
+.VPSidebar {
+  border-right: 1px solid var(--vp-c-divider);
+}
+
+.VPSidebar .VPSidebarItem.level-0 {
+  padding-bottom: 20px;
+}
+
+.VPSidebar .VPSidebarItem.level-0 > .item > .text {
+  padding: 0 0 6px;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 22px;
+  color: var(--vp-c-text-1);
+}
+
+.VPSidebar .VPSidebarItem.level-0 > .items {
+  border-left: 1px solid var(--vp-c-divider);
+}
+
+.VPSidebar .VPSidebarItem.level-1 > .item {
+  padding-left: 14px;
+}
+
+.VPSidebar .VPSidebarItem.level-1 > .item > .indicator {
+  top: 4px;
+  bottom: 4px;
+  left: -1px;
+}
+
+.VPSidebar .VPSidebarItem.level-1.is-active > .item > .indicator,
+.VPSidebar .VPSidebarItem.level-2.is-active > .item > .indicator {
+  background-color: var(--lx-accent);
+}
+
+.VPDocAsideOutline .outline-marker {
+  background-color: var(--lx-accent);
+}
+
+.VPSidebar .VPSidebarItem.level-1 .text {
+  padding: 3px 0;
+  font-size: 14px;
+  font-weight: 450;
+}
+
+.VPSidebar .VPSidebarItem.level-1.is-active > .item .link > .text {
+  font-weight: 550;
+}
+
+/* Sub-pages: indented one step under their parent, on the same guide line. */
+.VPSidebar .VPSidebarItem.level-1 > .items {
+  border-left: 0;
+  padding-left: 0;
+}
+
+.VPSidebar .VPSidebarItem.level-2 > .item {
+  padding-left: 30px;
+}
+
+.VPSidebar .VPSidebarItem.level-2 > .item > .indicator {
+  top: 4px;
+  bottom: 4px;
+  left: -1px;
+}
+
+.VPSidebar .VPSidebarItem.level-2 .text {
+  padding: 3px 0;
+  font-size: 13.5px;
+  font-weight: 450;
+}
+
+.VPSidebar .VPSidebarItem.level-1 > .item > .caret {
+  width: 24px;
+  height: 30px;
+  margin-right: 0;
+}
+
+/* ------------------------------------------------------------------ content */
+
+@media (min-width: 960px) {
+  .VPDoc.has-aside .content-container {
+    max-width: 880px !important;
+  }
+}
+
+.vp-doc h1 {
+  font-size: 34px;
+  line-height: 1.15;
+  font-weight: 600;
+  letter-spacing: -0.035em;
+}
+
+.vp-doc h2 {
+  margin-top: 56px;
+  padding-top: 32px;
+  font-size: 24px;
+  line-height: 1.25;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+}
+
+/* Identifiers inside headings are set in the heading face, without the code pill. */
+.vp-doc :is(h1, h2, h3, h4) code {
+  padding: 0;
+  background: none;
+  font: inherit;
+  letter-spacing: inherit;
+  color: inherit;
+}
+
+/* Keep the hover permalink on the heading's first line (h2 has 32px top padding). */
+.vp-doc h2 .header-anchor {
+  top: 32px;
+}
+
+.vp-doc h3 {
+  font-size: 19px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+}
+
+.vp-doc h4 {
+  font-weight: 600;
+}
+
+.vp-doc p,
+.vp-doc li {
+  line-height: 1.7;
+}
+
+/* Links are ink with a quiet underline that darkens on hover. */
+.vp-doc a {
+  color: var(--vp-c-text-1);
+  text-decoration-color: color-mix(in srgb, var(--lx-accent) 55%, transparent);
+  text-underline-offset: 3px;
+  transition: text-decoration-color 0.2s;
+}
+
+.vp-doc a:hover {
+  color: var(--vp-c-text-1);
+  text-decoration-color: var(--lx-accent);
+}
+
+.vp-doc :not(pre) > code {
+  border-radius: var(--lx-radius-sm);
+  padding: 2px 5px;
+}
+
+.vp-doc hr {
+  margin: 40px 0;
+}
+
+/* ------------------------------------------------------------------ tables
+   Every table sits in a bordered, horizontally scrollable frame (see tables.ts).
+   Reference tables wrap their text. Data tables keep each figure on one line, pin the
+   first column while scrolling and show an edge shadow where more columns are hidden. */
+
+.vp-doc .lx-table {
+  margin: 20px 0;
+  border: 1px solid var(--vp-c-divider);
+  border-radius: var(--lx-radius);
+  overflow: hidden;
+}
+
+.vp-doc .lx-table__scroll {
+  overflow-x: auto;
+  background:
+    linear-gradient(to left, var(--vp-c-bg) 40%, transparent) right / 48px 100% no-repeat local,
+    linear-gradient(to left, var(--lx-scroll-shadow), transparent) right / 16px 100% no-repeat scroll;
+}
+
+.vp-doc .lx-table table {
+  display: table;
+  width: max-content;
+  min-width: 100%;
+  max-width: none;
+  margin: 0;
+  border-collapse: separate;
+  border-spacing: 0;
+  overflow: visible;
+  font-variant-numeric: tabular-nums;
+}
+
+.vp-doc .lx-table tr,
+.vp-doc .lx-table tr:nth-child(2n) {
+  border: 0;
+  background-color: transparent;
+}
+
+.vp-doc .lx-table th,
+.vp-doc .lx-table td {
+  border: 0;
+  border-bottom: 1px solid var(--vp-c-divider);
+  padding: 10px 16px;
+  font-size: 13.5px;
+  line-height: 20px;
+  vertical-align: top;
+  background-color: transparent;
+}
+
+.vp-doc .lx-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.vp-doc .lx-table th {
+  border-bottom-color: var(--vp-c-border);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--vp-c-text-2);
+  white-space: nowrap;
+}
+
+/* Reference tables: readable line length per cell. */
+.vp-doc .lx-table:not(.lx-table--data) table {
+  width: 100%;
+}
+
+.vp-doc .lx-table:not(.lx-table--data) td:first-child {
+  white-space: nowrap;
+}
+
+/* Data tables. */
+.vp-doc .lx-table--data td {
+  max-width: 340px;
+  color: var(--vp-c-text-2);
+}
+
+.vp-doc .lx-table--data :is(th, td)[style*='right'] {
+  white-space: nowrap;
+}
+
+.vp-doc .lx-table--data :is(th, td):first-child {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  min-width: 140px;
+  max-width: 280px;
+  border-right: 1px solid var(--vp-c-divider);
+  background-color: var(--vp-c-bg);
+  color: var(--vp-c-text-1);
+  white-space: normal;
+}
+
+/* Authors mark nearly every figure bold and wrap it in backticks. In data cells bold
+   becomes the primary text colour and inline code becomes plain figures, so emphasis
+   reads as contrast, not as a wall of pills. */
+.vp-doc .lx-table--data strong {
+  font-weight: 500;
+  color: var(--vp-c-text-1);
+}
+
+.vp-doc .lx-table--data :is(th, td) code {
+  padding: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+}
+
+/* Row hover is translucent so the edge shadow underneath stays continuous. Only the
+   pinned first column needs an opaque fill, in the same resulting colour. */
+.vp-doc .lx-table tbody tr:hover td {
+  background-color: color-mix(in srgb, var(--vp-c-text-1) 4%, transparent);
+}
+
+.vp-doc .lx-table--data tbody tr:hover td:first-child {
+  background-color: color-mix(in srgb, var(--vp-c-text-1) 4%, var(--vp-c-bg));
+}
+
+.vp-doc img {
+  cursor: zoom-in;
+  border: 1px solid var(--vp-c-divider);
+  border-radius: var(--lx-radius);
+  background: #ffffff;
+}
+
+/* MathJax output follows the text colour. */
+.vp-doc mjx-container {
+  color: var(--vp-c-text-1);
+}
+
+.vp-doc mjx-container[display='true'] {
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 4px 0;
+}
+
+/* Admonitions: left rule in the brand palette. */
+.vp-doc .custom-block {
+  border: 0;
+  border-left: 3px solid;
+  border-radius: 0 var(--lx-radius) var(--lx-radius) 0;
+  padding: 14px 18px 6px;
+}
+
+.vp-doc .custom-block .custom-block-title {
+  font-weight: 600;
+}
+
+.vp-doc .custom-block.info,
+.vp-doc .custom-block.note {
+  border-color: var(--lx-accent);
+  background-color: var(--vp-c-bg-soft);
+  color: var(--vp-c-text-1);
+}
+
+.vp-doc .custom-block.tip {
+  border-color: var(--lx-green-1);
+  color: var(--vp-c-text-1);
+}
+
+.vp-doc .custom-block.warning,
+.vp-doc .custom-block.important {
+  border-color: var(--lx-orange-1);
+  color: var(--vp-c-text-1);
+}
+
+.vp-doc .custom-block.danger,
+.vp-doc .custom-block.caution {
+  border-color: var(--lx-red-1);
+  color: var(--vp-c-text-1);
+}
+
+/* Code blocks */
+.vp-doc div[class*='language-'] {
+  border: 1px solid var(--vp-c-divider);
+  border-radius: var(--lx-radius);
+}
+
+@media (max-width: 639px) {
+  .vp-doc div[class*='language-'] {
+    border-radius: 0;
+    border-left: 0;
+    border-right: 0;
+  }
+}
+
+/* ------------------------------------------------------------------ aside */
+
+.VPDocAsideOutline .outline-title {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.VPDocAsideOutline .outline-link {
+  font-size: 13px;
+}
+
+/* ------------------------------------------------------------------ doc footer */
+
+.VPDocFooter .pager-link {
+  border-radius: var(--lx-radius);
+}
+
+
+/* ------------------------------------------------------------------ radius */
+
+.VPMenu,
+.VPLocalSearchBox .shell,
+.VPNavBarSearch .DocSearch-Button {
+  border-radius: var(--lx-radius) !important;
+}
+
+/* ------------------------------------------------------------------ external links
+   The default arrow is thin, square-cornered and sits high. This one uses the same
+   round 1.5px stroke as the other navigation icons and is centred on the text. */
+
+:is(.vp-external-link-icon, .vp-doc a[href*='://'], .vp-doc a[target='_blank']):not(:is(.no-icon, svg a, :has(img, svg)))::after {
+  --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3.25 8.75l5.5-5.5M4.25 3.25h4.5v4.5'/%3E%3C/svg%3E");
+  width: 12px;
+  height: 12px;
+  margin-top: 1px;
+  margin-left: 5px;
+  vertical-align: -1px;
+  color: var(--vp-c-text-2);
+  -webkit-mask: var(--icon) center / contain no-repeat;
+  mask: var(--icon) center / contain no-repeat;
+}

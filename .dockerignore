@@ -1,0 +1,14 @@
+.git
+.cache
+.pytest_cache
+.ruff_cache
+__pycache__
+*.pyc
+dist
+build
+*.egg-info
+*.safetensors
+*.pt
+*.mp4
+*.mov
+*.mkv

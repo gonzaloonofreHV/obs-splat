@@ -1,0 +1,30 @@
+# Real paired LR + HR fine-tuning (spatial x4, no synthetic degradation).
+# Usage:
+#   obssplat finetune --config examples/finetune_paired_spatial.toml \
+#       -w obssplat.safetensors --lr-data ./train_lr --hr-data ./train_hr -o ./runs/paired_x4
+
+weights = "obssplat.safetensors"
+out_dir = "runs/paired_x4"
+lr_data = "train_lr"
+hr_data = "train_hr"
+
+scales = [4]
+frames = 14
+every = [1]
+
+steps = 3000
+batch = 8
+lr = 2e-5
+lr_min = 1e-6
+warmup = 300
+ema_decay = 0.999
+loss_charbonnier = 1.0
+loss_mse = 10.0
+
+vram_preset = "auto"
+workers = 4
+log_every = 50
+val_every = 500
+val_at_start = true
+save_every = 500
+preview_every = 500

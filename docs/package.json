@@ -1,0 +1,21 @@
+{
+  "name": "obssplat-docs",
+  "private": true,
+  "type": "module",
+  "description": "ObsSplat documentation site (VitePress), published at https://docs.latrixlabs.com/obssplat/",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "dev": "vitepress dev",
+    "build": "vitepress build",
+    "preview": "vitepress preview"
+  },
+  "devDependencies": {
+    "@fontsource-variable/geist": "^5.3.1",
+    "@fontsource-variable/geist-mono": "^5.3.1",
+    "markdown-it-mathjax3": "^4.3.2",
+    "mermaid": "^11.17.2",
+    "vitepress": "^1.6.4"
+  }
+}

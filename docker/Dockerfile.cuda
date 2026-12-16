@@ -1,0 +1,46 @@
+# SPDX-License-Identifier: Apache-2.0
+# Production CUDA image for ObsSplat inference, fine-tuning, LoRA, and optional Web Studio.
+#
+# Build (standard PyTorch CUDA image — standard Triton fallback):
+#   docker build -f docker/Dockerfile.cuda -t obssplat:cuda .
+# Build (NGC PyTorch container — unlocks full Gluon Hopper/Blackwell/Ada kernels):
+#   docker build -f docker/Dockerfile.cuda --build-arg BASE_IMAGE=nvcr.io/nvidia/pytorch:26.10-py3 -t obssplat:cuda-ngc .
+# Build with optional extras (e.g., ui, logging, eval, all):
+#   docker build -f docker/Dockerfile.cuda --build-arg EXTRAS=ui,hub -t obssplat:cuda-ui .
+# Run:
+#   docker run --gpus all -v "$PWD:/data" obssplat:cuda \
+#     upscale -i /data/in.mp4 -o /data/out.mp4 -w /data/obssplat.safetensors --scale 4
+
+ARG BASE_IMAGE=pytorch/pytorch:2.7.0-cuda12.8-cudnn9-runtime
+FROM ${BASE_IMAGE}
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1
+
+RUN apt-get update -qq \
+    && apt-get install -y --no-install-recommends ffmpeg g++ ninja-build \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+COPY pyproject.toml README.md LICENSE ./
+COPY obssplat ./obssplat
+COPY apps ./apps
+COPY integrations ./integrations
+COPY examples ./examples
+
+# Pin the base image's PyTorch/torchvision/NumPy builds so optional extras (e.g., lpips) never overwrite CUDA torch.
+ARG EXTRAS=""
+RUN python -c 'import importlib.metadata as m; [print(f"{p}=={m.version(p)}") for p in ("torch","torchvision","numpy","triton") if m.distributions() and any((d.metadata.get("Name") or "").lower() == p for d in m.distributions())]' > /tmp/base-constraints.txt \
+    && pip install -c /tmp/base-constraints.txt numpy opencv-python-headless safetensors \
+    && pip install --no-deps . \
+    && if [ -n "$EXTRAS" ]; then \
+         if echo ",$EXTRAS," | grep -qE ',(eval|all),'; then \
+           pip install --no-deps lpips; \
+         fi; \
+         pip install -c /tmp/base-constraints.txt ".[${EXTRAS}]"; \
+       fi \
+    && rm -f /tmp/base-constraints.txt
+
+ENTRYPOINT ["obssplat"]
+CMD ["info"]

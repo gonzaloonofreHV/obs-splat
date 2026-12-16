@@ -1,0 +1,78 @@
+[build-system]
+requires = ["setuptools>=77", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "obs-splat"
+version = "0.1.0"
+description = "ObsSplat: continuous space-time video super-resolution for real-world footage"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "Apache-2.0"
+authors = [{ name = "LatrixLabs" }]
+keywords = [
+    "video-super-resolution",
+    "space-time-video-super-resolution",
+    "frame-interpolation",
+    "video-upscaling",
+    "video-restoration",
+    "super-resolution",
+    "computer-vision",
+    "fine-tuning",
+    "lora",
+    "pytorch",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Science/Research",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Multimedia :: Video",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Topic :: Scientific/Engineering :: Image Processing",
+]
+# torch and torchvision are not listed: install the build (CUDA or CPU) that matches your system first.
+dependencies = [
+    "numpy",
+    "opencv-python-headless",
+    "safetensors",
+    'tomli>=2.0; python_version < "3.11"',
+]
+
+[project.optional-dependencies]
+dev = ["pytest", "ruff", "build"]
+eval = ["lpips"]
+hub = ["huggingface-hub"]
+logging = ["tensorboard", "wandb"]
+ui = ["gradio>=4.0"]
+all = ["lpips", "huggingface-hub", "tensorboard", "wandb", "gradio>=4.0"]
+
+[project.scripts]
+obssplat = "obssplat.cli:main"
+
+[project.urls]
+Documentation = "https://docs.latrixlabs.com/obssplat/"
+Repository = "https://github.com/latrixlabs/obs-splat"
+Issues = "https://github.com/latrixlabs/obs-splat/issues"
+
+[tool.setuptools.packages.find]
+include = ["obssplat*"]
+
+[tool.setuptools.package-data]
+"obssplat.cpu" = ["csrc/*.cpp"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 110
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E4", "E9", "F", "W", "I", "UP", "B"]

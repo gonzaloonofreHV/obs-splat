@@ -1,0 +1,34 @@
+# Domain adaptation recipe for standard 24-60 fps footage (x4 spatial SR).
+# Usage:
+#   obssplat finetune --config examples/finetune_domain_standard.toml \
+#       -w obssplat.safetensors --data ./my_dataset -o ./runs/domain_x4
+
+weights = "obssplat.safetensors"
+out_dir = "runs/domain_x4"
+data = "my_dataset"
+
+scales = [4]
+frames = 14
+every = [1]
+fps_mode = "auto"
+
+steps = 5000
+batch = 8
+lr = 3e-5
+lr_min = 1e-6
+warmup = 500
+ema_decay = 0.999
+loss_charbonnier = 1.0
+loss_mse = 10.0
+
+vram_preset = "auto"
+workers = 4
+log_every = 50
+val_every = 1000
+val_at_start = true
+save_every = 1000
+preview_every = 500
+
+[degrade]
+preset = "real"
+codec = true

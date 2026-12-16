@@ -1,0 +1,33 @@
+cff-version: 1.2.0
+message: "If you use ObsSplat, please cite it using this metadata."
+title: "ObsSplat: continuous space-time video super-resolution for real-world footage"
+type: software
+version: 0.1.0
+date-released: "2026-12-16"
+license: Apache-2.0
+repository-code: "https://github.com/latrixlabs/obs-splat"
+url: "https://docs.latrixlabs.com/obssplat/"
+authors:
+  - family-names: "Kültür"
+    given-names: "Hamza Yiğit"
+    email: "hyk@llai.io"
+    affiliation: "LatrixLabs"
+  - family-names: "Satılmış"
+    given-names: "Talha"
+    email: "talha@llai.io"
+    affiliation: "LatrixLabs"
+  - family-names: "Güler"
+    given-names: "İsmail"
+    affiliation: "LatrixLabs"
+keywords:
+  - video-super-resolution
+  - space-time-video-super-resolution
+  - frame-interpolation
+  - video-restoration
+  - video-upscaling
+  - super-resolution
+  - computer-vision
+  - pytorch
+  - blackwell
+  - ada-lovelace
+  - ampere

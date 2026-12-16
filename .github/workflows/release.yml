@@ -1,0 +1,133 @@
+name: Build and Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    name: Build, verify, and package distributions
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Verify tag matches pyproject.toml, package __version__, and CITATION.cff
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          TAG="${GITHUB_REF#refs/tags/v}"
+          python - "$TAG" <<'PY'
+          import re, sys, tomllib
+          from pathlib import Path
+
+          tag = sys.argv[1]
+          pkg_ver = tomllib.loads(Path("pyproject.toml").read_text())["project"]["version"]
+          init_match = re.search(r'^__version__\s*=\s*"([^"]+)"', Path("obssplat/__init__.py").read_text(), re.M)
+          cff_match = re.search(r'^version:\s*"?([^"\n]+)"?', Path("CITATION.cff").read_text(), re.M)
+          assert init_match and cff_match
+          versions = {"pyproject.toml": pkg_ver, "obssplat/__init__.py": init_match.group(1), "CITATION.cff": cff_match.group(1)}
+          bad = {k: v for k, v in versions.items() if v != tag}
+          if bad:
+              raise SystemExit(f"Tag v{tag} mismatch: {bad}")
+          print(f"Verified release tag v{tag} across all version files.")
+          PY
+
+      - name: Install build and test tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends ffmpeg g++ ninja-build
+          python -m pip install --upgrade pip
+          python -m pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install numpy opencv-python-headless safetensors pytest ruff "setuptools>=77" wheel build twine
+          python -m pip install --no-deps -e .
+
+      - name: Lint and CPU unit tests
+        run: |
+          ruff check obssplat benchmarks tests integrations apps
+          ruff format --check obssplat benchmarks tests integrations apps
+          python -m pytest -o addopts= -ra tests/unit
+
+      - name: Build wheel, sdist, validate metadata, and generate SHA256SUMS.txt
+        run: |
+          python -m build --no-isolation
+          twine check dist/*
+          python - <<'PY'
+          import glob, tarfile, zipfile
+          whls = glob.glob("dist/*.whl")
+          sdists = glob.glob("dist/*.tar.gz")
+          assert len(whls) == 1 and len(sdists) == 1, (whls, sdists)
+          with zipfile.ZipFile(whls[0]) as zf:
+              names = set(zf.namelist())
+          for req in ("obssplat/cpu/csrc/obssplat_cpu.cpp", "obssplat/cpu/csrc/obssplat_cpu_x86.cpp"):
+              assert req in names, f"missing {req} from wheel"
+          with tarfile.open(sdists[0], "r:gz") as tf:
+              tnames = tf.getnames()
+          for req in ("obssplat/cpu/csrc/obssplat_cpu.cpp", "obssplat/cpu/csrc/obssplat_cpu_x86.cpp"):
+              assert any(n.endswith(req) for n in tnames), f"missing {req} from sdist"
+          PY
+          python -m venv --system-site-packages /tmp/obssplat-rel-venv
+          /tmp/obssplat-rel-venv/bin/pip install --no-deps --force-reinstall dist/*.whl
+          /tmp/obssplat-rel-venv/bin/obssplat info
+          (cd dist && sha256sum *.whl *.tar.gz > SHA256SUMS.txt)
+          cat dist/SHA256SUMS.txt
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-dist
+          path: dist/
+
+  github-release:
+    name: Publish GitHub Release
+    needs: build-and-test
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-dist
+          path: dist/
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${GITHUB_REF#refs/tags/}"
+          gh release create "$TAG" dist/*.whl dist/*.tar.gz dist/SHA256SUMS.txt \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "ObsSplat $TAG" \
+            --generate-notes
+
+  publish-pypi:
+    name: Publish to PyPI (Trusted Publishing)
+    needs: build-and-test
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    environment:
+      name: pypi
+      url: https://pypi.org/p/obs-splat
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-dist
+          path: dist/
+      - name: Remove non-distribution checksum file
+        run: rm -f dist/SHA256SUMS.txt
+      - name: Publish wheel and sdist to PyPI
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          packages-dir: dist/

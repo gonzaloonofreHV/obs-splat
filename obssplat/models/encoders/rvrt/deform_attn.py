@@ -1,0 +1,166 @@
+"""RVRT's guided deformable attention (Liang et al. 2022).
+
+Shapes (``N = B · clip``, query-frame major):
+
+- ``q      [N, 1, C, H, W]``: projected queries
+- ``kv     [B, clip, 2C, H, W]``: projected keys and values of the clip, concatenated on channels
+- ``offset [N, clip · G · K · 2, H, W]``: sampling offsets (dy, dx) in LR px for every query frame,
+  clip frame, deformable group and kernel position (``K = kernel_h · kernel_w``)
+
+Semantics, as :func:`deform_attn_reference` computes them:
+
+- Query frame ``b`` sees the frames of its clip in the order ``(n + b) % clip`` (n = 0..clip−1);
+  ``offset`` holds one block per n.
+- The 2C key/value channels are split into G deformable groups, so the first G/2 groups sample
+  the keys and the last G/2 the values, each with its own offsets.
+- Sampling is bilinear with zero padding in pixel coordinates (``grid_sample`` with
+  ``align_corners=True``) at ``(y − pad + i + dy, x − pad + j + dx)``.
+- Each of the ``heads`` heads (``C / heads`` channels) attends over the clip · K samples
+  with scale ``(C / heads)^−½``.
+
+The op always runs in FP32 (autocast off): sampling positions in BF16 would round to ~1 px. On CUDA
+the fused Triton kernels of ``deform_attn_triton`` run it; :func:`deform_attn_reference` is the pure
+PyTorch version (CPU, and the test oracle for the kernels).
+"""
+
+from __future__ import annotations
+
+import importlib.util
+
+import torch
+import torch.nn.functional as F
+
+if importlib.util.find_spec("triton") is not None:
+    from obssplat.models.encoders.rvrt import deform_attn_triton
+else:  # CPU-only installs without triton: the reference remains
+    deform_attn_triton = None
+
+# CPU implementation (process-wide runtime choice): "reference" (PyTorch) or "native" (the fused C++
+# kernel ``obssplat::deform_attn_nhwc`` of ``obssplat.cpu``, same function)
+CPU_IMPLS = ("reference", "native")
+_cpu_impl = "reference"
+
+
+def set_cpu_impl(name: str) -> None:
+    global _cpu_impl
+    if name not in CPU_IMPLS:
+        raise ValueError(f"CPU deformable attention must be one of {CPU_IMPLS}, got {name!r}")
+    _cpu_impl = name
+
+
+def cpu_impl() -> str:
+    return _cpu_impl
+
+
+def _check(
+    q: torch.Tensor,
+    kv: torch.Tensor,
+    offset: torch.Tensor,
+    kernel: tuple[int, int],
+    heads: int,
+    groups: int,
+    clip: int,
+):
+    n, one, channels, height, width = q.shape
+    if one != 1 or kv.shape != (n // clip, clip, 2 * channels, height, width) or n % clip:
+        raise ValueError(
+            f"expected q [B·clip, 1, C, H, W] and kv [B, clip, 2C, H, W]; got {tuple(q.shape)}, {tuple(kv.shape)}"
+        )
+    if offset.shape != (n, clip * groups * kernel[0] * kernel[1] * 2, height, width):
+        raise ValueError(
+            f"offset shape {tuple(offset.shape)} does not match clip {clip}, groups {groups}, kernel {kernel}"
+        )
+    if channels % heads or (2 * channels) % groups:
+        raise ValueError(f"C = {channels} must divide into {heads} heads and 2C into {groups} groups")
+
+
+def deform_attn(
+    q: torch.Tensor,
+    kv: torch.Tensor,
+    offset: torch.Tensor,
+    kernel: tuple[int, int] = (3, 3),
+    heads: int = 12,
+    groups: int = 12,
+    clip: int = 2,
+) -> torch.Tensor:
+    """Guided deformable attention ``[N, 1, C, H, W]`` in FP32 (see the module docstring)."""
+    _check(q, kv, offset, kernel, heads, groups, clip)
+    with torch.autocast(q.device.type, enabled=False):
+        if (
+            q.is_cuda
+            and deform_attn_triton is not None
+            and deform_attn_triton.supported(q.shape[2], heads, groups)
+        ):
+            return deform_attn_triton.deform_attn(q, kv, offset.float(), kernel, heads, groups, clip)
+        if q.device.type == "cpu" and _cpu_impl == "native" and not torch.is_grad_enabled():
+            from obssplat.cpu import ops as cpu_ops
+
+            if cpu_ops.deform_attn_supported(q.shape[2], heads, groups):
+                # channels-last views of the callers' channels-last tensors: no copies
+                out = cpu_ops.deform_attn_nhwc(
+                    q.squeeze(1).permute(0, 2, 3, 1).float().contiguous(),
+                    kv.permute(0, 1, 3, 4, 2).float().contiguous(),
+                    offset.permute(0, 2, 3, 1).float().contiguous(),
+                    kernel[0],
+                    kernel[1],
+                    heads,
+                    groups,
+                    clip,
+                )
+                return out.permute(0, 3, 1, 2).unsqueeze(1)
+        q, kv, offset = (t.float().contiguous() for t in (q, kv, offset))
+        return deform_attn_reference(q, kv, offset, kernel, heads, groups, clip)
+
+
+def deform_attn_reference(
+    q: torch.Tensor,
+    kv: torch.Tensor,
+    offset: torch.Tensor,
+    kernel: tuple[int, int] = (3, 3),
+    heads: int = 12,
+    groups: int = 12,
+    clip: int = 2,
+) -> torch.Tensor:
+    """Pure PyTorch version of :func:`deform_attn` (test oracle, CPU fallback), in the input dtype."""
+    _check(q, kv, offset, kernel, heads, groups, clip)
+    n, _, channels, height, width = q.shape
+    k_h, k_w = kernel
+    taps = k_h * k_w
+    dtype, device = q.dtype, q.device
+
+    # kv frames seen by every query frame b, in the op's order: frame (n + b) % clip of sample b // clip
+    b = torch.arange(n, device=device)
+    frame = (torch.arange(clip, device=device)[None] + b[:, None]) % clip  # [N, clip]
+    kv_seen = kv[(b // clip)[:, None], frame]  # [N, clip, 2C, H, W]
+
+    ys, xs = torch.meshgrid(
+        torch.arange(height, dtype=dtype, device=device),
+        torch.arange(width, dtype=dtype, device=device),
+        indexing="ij",
+    )
+    ki, kj = torch.meshgrid(
+        torch.arange(k_h, dtype=dtype, device=device),
+        torch.arange(k_w, dtype=dtype, device=device),
+        indexing="ij",
+    )
+    base_y = ys + ki.reshape(-1, 1, 1) - k_h // 2  # [K, H, W]
+    base_x = xs + kj.reshape(-1, 1, 1) - k_w // 2
+    off = offset.view(n, clip, groups, taps, 2, height, width)
+    pos_y, pos_x = base_y + off[:, :, :, :, 0], base_x + off[:, :, :, :, 1]  # [N, clip, G, K, H, W]
+    grid = torch.stack([2 * pos_x / (width - 1) - 1, 2 * pos_y / (height - 1) - 1], dim=-1)
+    grid = grid.reshape(n * clip * groups, taps * height, width, 2)
+
+    per_group = 2 * channels // groups
+    data = kv_seen.reshape(n * clip * groups, per_group, height, width)
+    sampled = F.grid_sample(data, grid, mode="bilinear", padding_mode="zeros", align_corners=True)
+    # [N, clip, 2C, K, H, W] → keys and values per head
+    sampled = sampled.view(n, clip, 2, heads, channels // heads, taps, height, width)
+    keys, values = sampled[:, :, 0], sampled[:, :, 1]  # [N, clip, heads, dim, K, H, W]
+
+    dim = channels // heads
+    query = q.view(n, 1, heads, dim, 1, height, width) * dim**-0.5
+    logits = (query * keys).sum(3)  # [N, clip, heads, K, H, W]
+    attn = logits.transpose(1, 2).reshape(n, heads, clip * taps, height, width).softmax(2)
+    attn = attn.view(n, heads, clip, taps, height, width).transpose(1, 2).unsqueeze(3)
+    out = (attn * values).sum((1, 4))  # [N, heads, dim, H, W]
+    return out.reshape(n, 1, channels, height, width)
