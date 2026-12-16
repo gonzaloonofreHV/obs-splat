@@ -11,9 +11,8 @@
   --lx-violet-1: #6d4bd8;
   --lx-teal-1: #0f8f8a;
   --lx-rose-1: #c2386b;
-  /* Perception red of the LatrixLabs brand: #de1d02 for marks on paper, #fe2e14 on stage. */
-  --lx-perception: #de1d02;
-  --lx-perception-soft: rgba(222, 29, 2, 0.08);
+  --lx-perception: #254add;
+  --lx-perception-soft: color-mix(in srgb, var(--lx-perception) 8%, transparent);
   --lx-accent: var(--lx-perception);
 
   --lx-grid: rgba(15, 15, 14, 0.07);
@@ -38,10 +37,10 @@
   --vp-c-divider: rgba(15, 15, 14, 0.08);
   --vp-c-gutter: rgba(15, 15, 14, 0.06);
 
-  --vp-c-brand-1: #de1d02;
-  --vp-c-brand-2: #c41a02;
-  --vp-c-brand-3: #de1d02;
-  --vp-c-brand-soft: rgba(222, 29, 2, 0.08);
+  --vp-c-brand-1: var(--lx-perception);
+  --vp-c-brand-2: #1939b5;
+  --vp-c-brand-3: var(--lx-perception);
+  --vp-c-brand-soft: var(--lx-perception-soft);
 
   --vp-c-tip-1: #2f8a3c;
   --vp-c-tip-2: #3d9c4a;
@@ -59,12 +58,12 @@
   --vp-c-danger-soft: rgba(208, 40, 28, 0.1);
 
   --vp-button-brand-border: transparent;
-  --vp-button-brand-text: #ffffff;
-  --vp-button-brand-bg: #de1d02;
+  --vp-button-brand-text: var(--vp-c-bg);
+  --vp-button-brand-bg: var(--vp-c-brand-1);
   --vp-button-brand-hover-border: transparent;
-  --vp-button-brand-hover-text: #ffffff;
-  --vp-button-brand-hover-bg: #c41a02;
-  --vp-button-brand-active-bg: #c41a02;
+  --vp-button-brand-hover-text: var(--vp-c-bg);
+  --vp-button-brand-hover-bg: var(--vp-c-brand-2);
+  --vp-button-brand-active-bg: var(--vp-c-brand-2);
 
   --vp-code-font-size: 0.875em;
   --vp-code-color: #0f0f0e;
@@ -93,8 +92,8 @@
   --lx-green-1: #4cab5a;
   --lx-orange-1: #f6a23a;
   --lx-red-1: #fe2e14;
-  --lx-perception: #fe2e14;
-  --lx-perception-soft: rgba(254, 46, 20, 0.12);
+  --lx-perception: #90afff;
+  --lx-perception-soft: color-mix(in srgb, var(--lx-perception) 12%, transparent);
   --lx-violet-1: #9a80f0;
   --lx-teal-1: #35b8b1;
   --lx-rose-1: #ec6f9b;
@@ -115,10 +114,10 @@
   --vp-c-divider: rgba(255, 255, 255, 0.1);
   --vp-c-gutter: rgba(255, 255, 255, 0.06);
 
-  --vp-c-brand-1: #fe2e14;
-  --vp-c-brand-2: #ff5a43;
-  --vp-c-brand-3: #fe2e14;
-  --vp-c-brand-soft: rgba(254, 46, 20, 0.12);
+  --vp-c-brand-1: var(--lx-perception);
+  --vp-c-brand-2: #b2c7ff;
+  --vp-c-brand-3: var(--lx-perception);
+  --vp-c-brand-soft: var(--lx-perception-soft);
 
   --vp-c-tip-1: #a3d68c;
   --vp-c-tip-soft: rgba(76, 171, 90, 0.16);
@@ -126,12 +125,6 @@
   --vp-c-warning-soft: rgba(246, 162, 58, 0.16);
   --vp-c-danger-1: #f29a86;
   --vp-c-danger-soft: rgba(236, 90, 74, 0.16);
-
-  --vp-button-brand-text: #ffffff;
-  --vp-button-brand-bg: #fe2e14;
-  --vp-button-brand-hover-text: #ffffff;
-  --vp-button-brand-hover-bg: #ff4a32;
-  --vp-button-brand-active-bg: #ff4a32;
 
   --vp-code-color: #f6f5f3;
   --vp-code-bg: rgba(255, 255, 255, 0.08);
@@ -141,7 +134,7 @@
   --vp-code-copy-code-hover-bg: #111110;
 }
 
-/* Section accents. Every section carries the Perception red; the interface stays ink and the
+/* Section accents. Every section carries the Perception blue; the interface stays ink and the
    accent colours small details: active indicators, link underlines, card icons and note rules. */
 .lx-tone-blue,
 .lx-tone-nvidia,
