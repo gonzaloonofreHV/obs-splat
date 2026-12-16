@@ -1,21 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Render all dual-theme (dark & light) LatrixLabs brand and README SVG assets for ObsSplat.
+"""Render the ObsSplat README and documentation banner art in both themes.
 
-Faithfully matches the LatrixLabs design system (ObsSplat slug: obssplat, role: perception):
-  - Typography: Funnel Display (--font-display) for titles & headings,
-                Funnel Sans (--font-text, built-in tabular numerals) for all copy, labels & numbers.
-  - Palette:
-      * Stage (dark):  --bg #000000, --bg-2 #0e0e0e, --fg #f7f8fa, --dim #9a9a9a, --rule #ffffff24
-                       --perception #fe2e14
-      * Paper (light): --bg #f7f8fa, --bg-2 #eceef2, --fg #000000, --dim #5c5c5c, --rule #0000001f
-                       --perception #fe2e14 (fills), --perception-on-paper #de1d02 (marks & text)
-  - Emblem: LatrixLabs standard split-stage banner (pure stage/paper typography canvas on the left,
-            subtly elevated micro-dot studio viewport on the right) showcasing three straight 16:10
-            space-time windows (coarse LR -> elevated fine HR with Perception viewfinder brackets
-            and 4x4 Bayer Shade splat footprints -> coarse LR).
-  - Glyph:  Exact 14x14 `sm-perception` pixel viewfinder framing a checkered splat.
-  - Charts: Calm scientific LatrixLabs chart palette (blue / amber / slate / emerald green)
-            matching flash-hadamard and the VitePress docs theme.
+Run `make -C docs install` for the pinned Geist fonts, then run this script
+with fonttools[woff] installed. SVG text is outlined for external image hosts.
 """
 
 from __future__ import annotations
@@ -23,6 +10,7 @@ from __future__ import annotations
 import argparse
 import math
 import os
+from itertools import groupby
 from pathlib import Path
 
 from fontTools.pens.svgPathPen import SVGPathPen
@@ -32,51 +20,28 @@ from fontTools.varLib.instancer import instantiateVariableFont
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
-# Exact CSS custom properties from latrixlabs.com (.tone-stage and .tone-paper).
-THEMES: dict[str, dict[str, object]] = {
-    "dark": {
-        "bg": "#000000",
-        "bg2": "#0e0e0e",
-        "fg": "#f7f8fa",
-        "dim": "#9a9a9a",
-        "rule": "#ffffff",
-        "rule_opacity": 0.14,
-        "border": "#262626",
-        "btn_border": "#333333",
-        "accent_fill": "#fe2e14",
-        "accent_mark": "#fe2e14",
-        "chart_bg": "#000000",
-        "chart_surface": "#0b0c0e",
-        "chart_fg": "#f6f5f3",
-        "chart_dim": "#8e9299",
-        "chart_border": "#3d444d",
-        "chart_primary": "#4f86e8",
-        "chart_secondary": "#f6b54a",
-        "chart_gain": "#4cab5a",
-        "chart_baseline": "#7d7d79",
-    },
-    "light": {
-        "bg": "#f7f8fa",
-        "bg2": "#eceef2",
-        "fg": "#000000",
-        "dim": "#5c5c5c",
-        "rule": "#000000",
-        "rule_opacity": 0.12,
-        "border": "#d6dae0",
-        "btn_border": "#cfd4dc",
-        "accent_fill": "#fe2e14",
-        "accent_mark": "#de1d02",
-        "chart_bg": "#ffffff",
-        "chart_surface": "#f6f8fa",
-        "chart_fg": "#0f0f0e",
-        "chart_dim": "#59636e",
-        "chart_border": "#d1d9e0",
-        "chart_primary": "#1c4fa8",
-        "chart_secondary": "#ec8a12",
-        "chart_gain": "#2f8a3c",
-        "chart_baseline": "#8c959f",
-    },
+
+THEMES = {
+    "light": dict(
+        bg="#ffffff",
+        paper="#f2f6ff",
+        fg="#101113",
+        dim="#454b57",
+        blue="#254add",
+        sky="#709aff",
+        border="#dce0e7",
+    ),
+    "dark": dict(
+        bg="#0b0c0f",
+        paper="#10162c",
+        fg="#f7f8fa",
+        dim="#bcc3d1",
+        blue="#90afff",
+        sky="#486aff",
+        border="#303540",
+    ),
 }
+
 
 # LatrixLabs wordmark vector paths (1044x200 viewBox).
 WORDMARK_PATHS: list[tuple[str, bool]] = [
@@ -118,31 +83,6 @@ WORDMARK_PATHS: list[tuple[str, bool]] = [
     ("M1044 153.125H1019.61V130.176H1044V153.125Z", False),
     ("M560.068 62.8235H536.875V44.8242H560.068V62.8235Z", False),
 ]
-
-# Exact 14x14 `sm-perception` Glyph rects from latrixlabs.com (pixel viewfinder + checkered splat).
-PERCEPTION_GLYPH_RECTS: tuple[tuple[int, int, int, int], ...] = (
-    (0, 0, 2, 2),
-    (2, 0, 2, 2),
-    (10, 0, 2, 2),
-    (12, 0, 2, 2),
-    (0, 2, 2, 2),
-    (12, 2, 2, 2),
-    (6, 4, 1, 1),
-    (7, 5, 1, 1),
-    (4, 6, 1, 1),
-    (5, 7, 1, 1),
-    (6, 6, 2, 2),
-    (8, 6, 1, 1),
-    (9, 7, 1, 1),
-    (6, 8, 1, 1),
-    (7, 9, 1, 1),
-    (0, 10, 2, 2),
-    (12, 10, 2, 2),
-    (0, 12, 2, 2),
-    (2, 12, 2, 2),
-    (10, 12, 2, 2),
-    (12, 12, 2, 2),
-)
 
 # Lucide icons (ISC license) for the README action buttons.
 LUCIDE_BUTTONS: dict[str, tuple[str, str, bool]] = {
@@ -231,13 +171,10 @@ BAYER_4X4: tuple[int, ...] = (0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13,
 
 
 class Outliner:
-    """Converts UTF-8 text into baked Funnel Display / Funnel Sans SVG path elements."""
+    """Convert Geist Sans and Geist Mono labels to portable SVG paths."""
 
-    def __init__(self, display_font: Path, text_font: Path) -> None:
-        self.files = {
-            "display": display_font,
-            "sans": text_font,
-        }
+    def __init__(self, sans: Path, mono: Path) -> None:
+        self.files = {"sans": sans, "mono": mono}
         self.cache: dict[tuple[str, int], tuple] = {}
 
     def _font(self, family: str, weight: int):
@@ -298,296 +235,122 @@ def _wordmark(fill: str, x: float, y: float, scale: float) -> str:
     return f'<g transform="translate({x:g} {y:g}) scale({scale:.4f})" fill="{fill}">{body}</g>'
 
 
-def _perception_glyph(x0: float, y0: float, scale: float, color: str) -> str:
-    """Exact 14x14 `sm-perception` Glyph from latrixlabs.com: crisp pixel viewfinder + checkered splat."""
-    f = lambda v: f"{v:.2f}".rstrip("0").rstrip(".")
-    cmds = "".join(
-        f"M{f(x0 + rx * scale)} {f(y0 + ry * scale)}h{f(rw * scale)}v{f(rh * scale)}h-{f(rw * scale)}Z"
-        for rx, ry, rw, rh in PERCEPTION_GLYPH_RECTS
-    )
-    return f'<path d="{cmds}" fill="{color}" shape-rendering="crispEdges"/>'
-
-
-def _bayer_patterns(color: str, cell: float = 4.0, prefix: str = "bs") -> str:
-    """Emit crisp SVG `<pattern>` defs for LatrixLabs Shade levels 1 (░), 2 (▒), and 3 (▓)."""
-    sub = cell / 4.0
-    f = lambda v: f"{v:.2f}".rstrip("0").rstrip(".")
-    c_str, s_str = f(cell), f(sub)
-    defs: list[str] = []
-    for lv in (1, 2, 3):
-        thresh = 4 * lv
-        rects = "".join(
-            f'<rect x="{f((idx % 4) * sub)}" y="{f((idx // 4) * sub)}" width="{s_str}" height="{s_str}" fill="{color}"/>'
-            for idx, bval in enumerate(BAYER_4X4)
-            if bval < thresh
+def _shades(color: str, cell: int = 2, prefix: str = "s") -> str:
+    """The four LatrixLabs shade levels, on a screen-aligned Bayer grid."""
+    definitions = []
+    for level in (1, 2, 3):
+        pixels = "".join(
+            f"M{i % 4} {i // 4}h1v1h-1Z" for i, value in enumerate(BAYER_4X4) if value < level * 4
         )
-        defs.append(
-            f'<pattern id="{prefix}{lv}" width="{c_str}" height="{c_str}" '
-            f'patternUnits="userSpaceOnUse">{rects}</pattern>'
+        definitions.append(
+            f'<pattern id="{prefix}{level}" width="{4 * cell}" height="{4 * cell}" patternUnits="userSpaceOnUse">'
+            f'<path transform="scale({cell})" d="{pixels}" fill="{color}"/></pattern>'
         )
-    return "".join(defs)
+    return "".join(definitions)
 
 
-def _shade_grid_paths(
-    grid: list[list[int]], x0: float, y0: float, cell: float, color: str, prefix: str = "bs"
-) -> str:
-    """Run-length encode a 2D Shade level grid (0..4) into crisp Bayer-patterned SVG paths."""
-    f = lambda v: f"{v:.2f}".rstrip("0").rstrip(".")
-    c_str = f(cell)
-    by_lv: dict[int, list[str]] = {1: [], 2: [], 3: [], 4: []}
-    for row_idx, line in enumerate(grid):
-        ry = y0 + row_idx * cell
-        col = 0
-        cols = len(line)
-        while col < cols:
-            lv = line[col]
-            if lv <= 0:
-                col += 1
-                continue
-            start = col
-            while col < cols and line[col] == lv:
-                col += 1
-            rx = x0 + start * cell
-            rw = (col - start) * cell
-            by_lv[lv].append(f"M{f(rx)} {f(ry)}h{f(rw)}v{c_str}h-{f(rw)}Z")
-    out: list[str] = []
-    for lv in (1, 2, 3, 4):
-        if not by_lv[lv]:
-            continue
-        fill = color if lv == 4 else f"url(#{prefix}{lv})"
-        out.append(f'<path d="{"".join(by_lv[lv])}" fill="{fill}" shape-rendering="crispEdges"/>')
-    return "\n".join(out)
-
-
-def _spacetime_splat_artwork(theme_name: str) -> tuple[str, str]:
-    """Three dead-straight cascading 16:10 space-time windows with 4x4 Bayer Shade splat footprints."""
-    t = THEMES[theme_name]
-    bg = str(t["bg"])
-    fg = str(t["fg"])
-    accent = str(t["accent_mark"])
-    hero_fill = "#0e0e0e" if theme_name == "dark" else "#ffffff"
-    outer_fill = "#050505" if theme_name == "dark" else "#e9ecf1"
-
-    # Three flush-cornered 16:10 video frames symmetric around (944, 200), exact step (+160, +72):
-    # Back-left (t - 1):   [656..912,  48..208] -> 256x160 (coarse 8x5 LR, 32px cells)
-    # Hero center (tau):   [784..1104, 96..304] -> 320x208 (fine 20x13 HR, 16px cells)
-    # Front-right (t + 1): [976..1232, 192..352] -> 256x160 (coarse 8x5 LR, 32px cells)
-    bx, by, bw, bh = 656, 48, 256, 160
-    hx, hy, hw, hh = 784, 96, 320, 208
-    fx, fy, fw, fh = 976, 192, 256, 160
-
-    def draw_window(
-        x: int,
-        y: int,
-        ww: int,
-        hh_w: int,
-        nx: int,
-        ny: int,
-        fill_col: str,
-        fill_op: float,
-        grid_op: float,
-        border_op: float,
-        *,
-        hero: bool = False,
-    ) -> str:
-        parts: list[str] = []
-        if hero:
-            parts.append(
-                f'<rect x="{x + 6}" y="{y + 6}" width="{ww}" height="{hh_w}" '
-                f'fill="{bg}" fill-opacity="{"0.78" if theme_name == "dark" else "0.55"}" '
-                f'stroke="{fg}" stroke-opacity="0.10" stroke-width="1"/>'
-            )
-        parts.append(
-            f'<rect x="{x}" y="{y}" width="{ww}" height="{hh_w}" fill="{fill_col}" fill-opacity="{fill_op}"/>'
-        )
-        lines: list[str] = []
-        for k in range(1, nx):
-            gx = x + ww * k / nx
-            lines.append(f"M{gx:.1f} {y}V{y + hh_w}")
-        for k in range(1, ny):
-            gy = y + hh_w * k / ny
-            lines.append(f"M{x} {gy:.1f}H{x + ww}")
-        parts.append(
-            f'<path d="{"".join(lines)}" stroke="{fg}" stroke-opacity="{grid_op}" stroke-width="1"/>'
-        )
-        parts.append(
-            f'<rect x="{x}" y="{y}" width="{ww}" height="{hh_w}" stroke="{fg}" '
-            f'stroke-opacity="{border_op}" stroke-width="{"1.3" if hero else "1"}"/>'
-        )
-        if hero:
-            arm, th = 22, 2.5
-            x1, y1 = x + ww, y + hh_w
-            br = (
-                f"M{x} {y + arm}V{y}H{x + arm}"
-                f"M{x1 - arm} {y}H{x1}V{y + arm}"
-                f"M{x} {y1 - arm}V{y1}H{x + arm}"
-                f"M{x1 - arm} {y1}H{x1}V{y1 - arm}"
-            )
-            parts.append(
-                f'<path d="{br}" stroke="{accent}" stroke-width="{th}" '
-                f'stroke-linecap="square" shape-rendering="crispEdges"/>'
-            )
-        return "\n".join(parts)
-
-    # Five 100% parallel, identical-vector space-time projections: exact (+208, +72) per frame step!
-    # P0 = Back(gx, gy) center -> Pm = P0 + (208, 72) -> P2 = Front(gx + 3, gy) center
-    # Splat ellipse angle matches the exact motion vector angle atan2(72, 208) ~= 0.333 rad.
-    motion_ang = math.atan2(72.0, 208.0)
-    streams = (
-        (1, 0, 26, 18),  # Pm = ( 912, 136)
-        (4, 0, 26, 18),  # Pm = (1008, 136)
-        (2, 2, 34, 23),  # Pm = ( 944, 200) exact Hero center
-        (0, 4, 26, 18),  # Pm = ( 880, 264)
-        (3, 4, 26, 18),  # Pm = ( 976, 264)
-    )
-
-    cell = 4.0
-    cols, rows = int(hw // cell), int(hh // cell)
-    grid = [[0] * cols for _ in range(rows)]
-    ca, sa = math.cos(motion_ang), math.sin(motion_ang)
-    for rr in range(rows):
-        py = hy + (rr + 0.5) * cell
-        for cc in range(cols):
-            px = hx + (cc + 0.5) * cell
-            val = 0.0
-            for gx, gy, rx, ry in streams:
-                sx, sy = 880 + gx * 32, 136 + gy * 32
-                dx, dy = px - sx, py - sy
-                xr = (dx * ca + dy * sa) / rx
-                yr = (-dx * sa + dy * ca) / ry
-                val = max(val, math.exp(-(xr * xr + yr * yr) * 2.0))
-            if val < 0.13:
-                continue
-            if val > 0.72:
-                grid[rr][cc] = 4
-            elif val > 0.45:
-                grid[rr][cc] = 3
-            elif val > 0.24:
-                grid[rr][cc] = 2
+def _scene(step: int, instant: int) -> str:
+    """Sample a moving sun, layered ridges and lake at the resolution of this video frame."""
+    paths: list[list[str]] = [[], [], [], []]
+    sun = 207 + 11 * instant
+    for y in range(0, 208, step):
+        row = []
+        for x in range(0, 352, step):
+            u, v = x + step / 2, y + step / 2
+            # Parallax: the nearer the ridge, the farther it moves between observations.
+            shade = 0
+            if v < 148:
+                for layer, (peak, height) in enumerate([(167, 61), (61, 78), (314, 54), (6, 103)], 1):
+                    p = u + instant * layer * 4
+                    ridge = height + abs(p - peak) * 0.44
+                    ridge += 7 * math.sin(p / 17 + layer) + 4 * math.sin(p / 7) + 2 * math.sin(p / 2.6)
+                    if v >= ridge:
+                        shade = layer
+                if not shade and math.hypot(u - sun, v - 43) < 28:
+                    shade = 4
             else:
-                grid[rr][cc] = 1
-
-    traj_defs = (
-        f'<linearGradient id="tl" x1="670" y1="0" x2="1010" y2="0" gradientUnits="userSpaceOnUse">'
-        f'<stop offset="0" stop-color="{accent}" stop-opacity=".34"/>'
-        f'<stop offset="1" stop-color="{accent}" stop-opacity=".95"/>'
-        "</linearGradient>"
-        f'<linearGradient id="tr" x1="880" y1="0" x2="1220" y2="0" gradientUnits="userSpaceOnUse">'
-        f'<stop offset="0" stop-color="{fg}" stop-opacity=".46"/>'
-        f'<stop offset="1" stop-color="{fg}" stop-opacity=".18"/>'
-        "</linearGradient>"
+                # Horizontal glints converge beneath the sun.
+                ripple = math.sin(v * 1.74 + instant) + math.sin(u * 0.09 + v * 0.7)
+                shade = 1 if ripple < 0.35 else 2
+                if abs(u - sun + 13 * ripple) < (v - 140) * 0.42:
+                    shade = 0
+                if v < 152 or v > 165 + 0.19 * min(u, 352 - u) + 6 * ripple:
+                    shade = 4 if ripple < 0.4 else 3
+            row.append(shade)
+        start = 0
+        for level, group in groupby(row):
+            length = len(list(group)) * step
+            if level:
+                paths[level - 1].append(f"M{start} {y}h{length}v{step}h-{length}Z")
+            start += length
+    return "".join(
+        f'<path d="{"".join(commands)}" fill="{fill}"/>'
+        for commands, fill in zip(paths, ["url(#s1)", "url(#s2)", "url(#s3)", "white"], strict=True)
     )
 
-    els: list[str] = []
-    # 1. Back-left window (t - 1, coarse 8x5 LR) + matched illuminated source cells
-    els.append(draw_window(bx, by, bw, bh, 8, 5, outer_fill, 0.88, 0.10, 0.24))
-    for gx, gy, _, _ in streams:
-        els.append(
-            f'<rect x="{bx + gx * 32 + 1}" y="{by + gy * 32 + 1}" width="30" height="30" '
-            f'fill="{accent}" fill-opacity="{"0.20" if theme_name == "dark" else "0.14"}"/>'
-        )
 
-    # 2. Front-right window (t + 1, coarse 8x5 LR) + matched shifted future cells
-    els.append(draw_window(fx, fy, fw, fh, 8, 5, outer_fill, 0.84, 0.10, 0.24))
-    for gx, gy, _, _ in streams:
-        els.append(
-            f'<rect x="{fx + (gx + 3) * 32 + 1}" y="{fy + gy * 32 + 1}" width="30" height="30" '
-            f'fill="{fg}" fill-opacity="{"0.09" if theme_name == "dark" else "0.08"}"/>'
-        )
-
-    # 3. Elevated HERO center window (tau, fine 20x13 HR + flush Perception corner brackets)
-    els.append(draw_window(hx, hy, hw, hh, 20, 13, hero_fill, 0.96, 0.085, 0.44, hero=True))
-
-    # 4. Perfectly parallel straight optical-flow projection rays beneath the Bayer splat layer
-    for gx, gy, _, _ in streams:
-        x0p, y0p = bx + gx * 32 + 16, by + gy * 32 + 16
-        xm, ym = x0p + 208, y0p + 72
-        x2p, y2p = x0p + 416, y0p + 144
-        els.append(f'<path d="M{x0p} {y0p}L{xm} {ym}" stroke="url(#tl)" stroke-width="1.3"/>')
-        els.append(f'<path d="M{xm} {ym}L{x2p} {y2p}" stroke="url(#tr)" stroke-width="1.2"/>')
-        els.append(
-            f'<rect x="{x0p - 2}" y="{y0p - 2}" width="4" height="4" '
-            f'fill="{accent}" shape-rendering="crispEdges"/>'
-        )
-        els.append(
-            f'<rect x="{x2p - 2}" y="{y2p - 2}" width="4" height="4" '
-            f'fill="{fg}" fill-opacity="0.55" shape-rendering="crispEdges"/>'
-        )
-
-    # 5. Crisp 4-level Bayer splat footprints rendered cleanly ON TOP of the Hero HR grid
-    els.append(_shade_grid_paths(grid, hx, hy, cell, accent, prefix="bs"))
-
-    return traj_defs + _bayer_patterns(accent, cell=4.0, prefix="bs"), "\n".join(els)
-
-
-def render_banner(g: Outliner, theme_name: str) -> str:
-    """Render the LatrixLabs standard split-stage GitHub repository banner."""
-    t = THEMES[theme_name]
-    w, h = 1280, 400
-    bg = str(t["bg"])
-    fg = str(t["fg"])
-    dim = str(t["dim"])
-    accent = str(t["accent_mark"])
-    stage_bg = "#080808" if theme_name == "dark" else "#f1f3f6"
-    dot_col = "#ffffff" if theme_name == "dark" else "#000000"
-    dot_op = 0.16 if theme_name == "dark" else 0.13
-    split_x = 616
-
-    # LatrixLabs standard split studio surface:
-    # Left [0..616]: pure stage/paper typography canvas
-    # Right [616..1280]: subtly elevated studio viewport with radially faded 16px micro-dots
-    stage_defs = (
-        '<pattern id="mdots" width="16" height="16" patternUnits="userSpaceOnUse">'
-        f'<rect x="7" y="7" width="1.5" height="1.5" fill="{dot_col}" fill-opacity="{dot_op}"/>'
-        "</pattern>"
-        '<radialGradient id="dgrad" cx="948" cy="200" r="340" gradientUnits="userSpaceOnUse">'
-        '<stop offset="0%" stop-color="#fff" stop-opacity="1"/>'
-        '<stop offset="70%" stop-color="#fff" stop-opacity=".6"/>'
-        '<stop offset="100%" stop-color="#fff" stop-opacity=".15"/>'
-        "</radialGradient>"
-        f'<mask id="dmask"><rect x="{split_x}" y="0" width="{w - split_x}" height="{h}" fill="url(#dgrad)"/></mask>'
-    )
-    stage_el = (
-        f'<rect x="{split_x}" y="0" width="{w - split_x}" height="{h}" fill="{stage_bg}"/>'
-        f'<rect x="{split_x}" y="0" width="{w - split_x}" height="{h}" fill="url(#mdots)" mask="url(#dmask)"/>'
-        f'<path d="M{split_x} 0V{h}" stroke="{dot_col}" '
-        f'stroke-opacity="{"0.10" if theme_name == "dark" else "0.09"}" stroke-width="1"/>'
-    )
-
-    art_defs, artwork = _spacetime_splat_artwork(theme_name)
-    body = [
-        f'<rect width="{w}" height="{h}" fill="{bg}"/>',
-        stage_el,
-        artwork,
-        _wordmark(fg, 80, 48, 0.2),
-        _perception_glyph(80, 125, scale=1.5, color=accent),
-        g.path("Perception", 110, 142.5, 19, family="sans", weight=500, fill=accent),
-        g.path("ObsSplat", 78, 238, 80, family="display", weight=600, tracking=-0.03, fill=fg),
-        g.path(
-            "Continuous space-time video super-resolution",
-            80,
-            288,
-            21,
-            family="sans",
-            weight=400,
-            fill=dim,
-        ),
-        g.path(
-            "by observation splatting, for real-world footage.",
-            80,
-            318,
-            21,
-            family="sans",
-            weight=400,
-            fill=dim,
-        ),
-        f'<rect width="{w}" height="{h}" rx="16" stroke="{t["border"]}" stroke-width="2" vector-effect="non-scaling-stroke"/>',
+def _art(t: dict[str, str]) -> str:
+    """Shared 680 × 420 illustration for the README and the documentation hero."""
+    blue = t["blue"]
+    defs = [
+        _shades("white", 3),
+        '<pattern id="dots" width="22" height="22" patternUnits="userSpaceOnUse">'
+        f'<path d="M10 10h2v2h-2Z" fill="{blue}"/></pattern>',
+        '<radialGradient id="falloff"><stop stop-color="white"/>'
+        '<stop offset="1" stop-color="white" stop-opacity="0"/></radialGradient>',
+        '<mask id="field"><ellipse cx="345" cy="210" rx="350" ry="280" fill="url(#falloff)"/></mask>',
+        f'<linearGradient id="ink" x2="0.9" y2="0.5"><stop stop-color="{t["sky"]}"/>'
+        f'<stop offset="1" stop-color="{blue}"/></linearGradient>',
     ]
+    layers = ['<rect width="680" height="420" fill="url(#dots)" opacity=".35" mask="url(#field)"/>']
+    # Two coarse observations behind the finer reconstruction at the intermediate instant.
+    for i, (instant, opacity) in enumerate([(-1, 0.27), (1, 0.52), (0, 1)]):
+        x, y = 62 + 102 * i, 108 + 34 * i
+        transform = f"matrix(1 -.22 0 1 {x} {y})"
+        defs.append(
+            f'<mask id="frame{i}" maskUnits="userSpaceOnUse" x="0" y="0" width="680" height="420">'
+            f'<g transform="{transform}">{_scene(4 if instant == 0 else 16, instant)}</g></mask>'
+        )
+        layers.append(
+            f'<rect transform="{transform}" width="352" height="208" fill="{t["paper"]}" '
+            f'stroke="{blue}" stroke-opacity="{opacity}" stroke-width="1.5"/>'
+            f'<rect x="{x}" y="{y - 78}" width="352" height="286" opacity="{opacity}" '
+            f'fill="url(#ink)" mask="url(#frame{i})"/>'
+        )
+    # Focus brackets on the reconstructed frame.
+    layers.append(
+        f'<path transform="{transform}" d="M-8 18V-8H20 M332 -8H360V18 M360 190V216H332 M20 216H-8V190" '
+        f'fill="none" stroke="{blue}" stroke-width="5"/>'
+    )
+    return "<defs>" + "".join(defs) + "</defs>\n" + "\n".join(layers)
+
+
+def _svg(width: int, height: int, label: str, body: str) -> str:
     return (
-        f'<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}" '
-        f'fill="none" role="img" aria-label="ObsSplat by LatrixLabs">\n'
-        f'<defs><clipPath id="card"><rect width="{w}" height="{h}" rx="16"/></clipPath>{stage_defs}{art_defs}</defs>\n'
-        f'<g clip-path="url(#card)">\n' + "\n".join(body) + "\n</g>\n</svg>\n"
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" '
+        f'viewBox="0 0 {width} {height}" fill="none" role="img" aria-label="{label}">\n'
+        f"<title>{label}</title>\n{body}\n</svg>\n"
+    )
+
+
+def render_banner(g: Outliner, t: dict[str, str], art: str) -> str:
+    blue = t["blue"]
+    body = [
+        f'<rect x="1" y="1" width="1278" height="418" rx="16" fill="{t["bg"]}" stroke="{t["border"]}" stroke-width="2"/>',
+        f'<g transform="translate(600 0)">{art}</g>',
+        _wordmark(t["fg"], 64, 52, 0.17),
+        g.path("ObsSplat", 58, 214, 102, weight=540, tracking=-0.065, fill=t["fg"]),
+        g.path("Continuous space-time video super-resolution", 64, 278, 25, tracking=-0.023, fill=t["dim"]),
+        g.path("for real-world footage.", 64, 312, 25, tracking=-0.023, fill=t["dim"]),
+        f"<defs>{_shades(blue, prefix='key')}</defs>",
+        *[
+            f'<rect x="{64 + 21 * i}" y="354" width="16" height="16" fill="{fill}"/>'
+            for i, fill in enumerate(["url(#key1)", "url(#key2)", "url(#key3)", blue])
+        ],
+        g.path("Perception", 160, 369, 19, family="mono", weight=500, fill=blue),
+    ]
+    return _svg(
+        1280, 420, "ObsSplat by LatrixLabs — Continuous space-time video super-resolution", "\n".join(body)
     )
 
 
@@ -597,11 +360,11 @@ def render_lucide_button(g: Outliner, key: str, theme_name: str) -> str:
     text_w = g.width(label, 14, family="sans", weight=500)
     w = round(40 + text_w + 15.5)
     if primary:
-        fg = str(t["bg"])
+        fg = t["bg"]
         frame = f'<rect x="4" y="4" width="{w - 8}" height="36" rx="8" fill="{t["fg"]}"/>'
     else:
-        fg = str(t["fg"])
-        frame = f'<rect x="4.5" y="4.5" width="{w - 9}" height="35" rx="7.5" stroke="{t["btn_border"]}"/>'
+        fg = t["fg"]
+        frame = f'<rect x="4.5" y="4.5" width="{w - 9}" height="35" rx="7.5" stroke="{t["border"]}"/>'
     return (
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="44" viewBox="0 0 {w} 44" '
         f'fill="none" role="img" aria-label="{label}">\n'
@@ -614,21 +377,12 @@ def render_lucide_button(g: Outliner, key: str, theme_name: str) -> str:
 
 
 def render_huggingface_button(g: Outliner, theme_name: str, label: str = "Hugging Face") -> str:
-    """Render a height=44 Hugging Face themed button with Funnel Sans and official yellow mark."""
+    """Render a height=44 Hugging Face themed button with Geist Sans and official yellow mark."""
     text_w = g.width(label, 14, family="sans", weight=500)
     w = round(42 + text_w + 15.5)
-    if theme_name == "dark":
-        frame = (
-            f'<rect x="4.5" y="4.5" width="{w - 9}" height="35" rx="7.5" '
-            f'fill="#FFD21E" fill-opacity="0.12" stroke="#FFD21E" stroke-opacity="0.65"/>'
-        )
-        fg = "#FFD21E"
-    else:
-        frame = (
-            f'<rect x="4.5" y="4.5" width="{w - 9}" height="35" rx="7.5" '
-            f'fill="#FFD21E" fill-opacity="0.24" stroke="#D99B00" stroke-opacity="0.85"/>'
-        )
-        fg = "#000000"
+    t = THEMES[theme_name]
+    frame = f'<rect x="4.5" y="4.5" width="{w - 9}" height="35" rx="7.5" stroke="{t["border"]}"/>'
+    fg = t["fg"]
     logo_paths = []
     for fill, d, evenodd in HF_LOGO_PATHS:
         eo = ' fill-rule="evenodd" clip-rule="evenodd"' if evenodd else ""
@@ -644,230 +398,88 @@ def render_huggingface_button(g: Outliner, theme_name: str, label: str = "Huggin
     )
 
 
-def render_comparison(g: Outliner, theme_name: str) -> str:
-    """Calm scientific data card matching the LatrixLabs chart palette (blue / amber / slate / green)."""
-    t = THEMES[theme_name]
-    bg = str(t["chart_bg"])
-    surface = str(t["chart_surface"])
-    fg = str(t["chart_fg"])
-    dim = str(t["chart_dim"])
-    rule = str(t["rule"])
-    rule_op = 0.10 if theme_name == "dark" else 0.09
-    border = str(t["chart_border"])
-    primary = str(t["chart_primary"])
-    secondary = str(t["chart_secondary"])
-    gain_col = str(t["chart_gain"])
-    base_col = str(t["chart_baseline"])
+def render_comparison(g: Outliner, t: dict[str, str]) -> str:
+    """Pair measured values with their marks so the graph is readable without color."""
+    fg, dim, blue, line = (t[key] for key in ("fg", "dim", "blue", "border"))
+    svg = [
+        f"<defs>{_shades(blue)}</defs>",
+        f'<rect x=".5" y=".5" width="799" height="751" rx="12" fill="{t["bg"]}" stroke="{line}"/>',
+        f'<path d="M32 405H768" stroke="{line}"/>',
+    ]
 
-    w, h = 900, 434
-    p: list[str] = [f'<rect width="{w}" height="{h}" fill="{bg}"/>']
-
-    # Clean publication-style header (no neon icons or noisy chrome)
-    p.append(
-        g.path(
-            "Real-world fidelity and inference throughput",
-            32,
-            38,
-            18.0,
-            family="display",
-            weight=600,
-            tracking=-0.02,
-            fill=fg,
+    def label(
+        text: str, x: float, y: float, color: str = fg, *, anchor: str = "start", mono: bool = False
+    ) -> None:
+        svg.append(
+            g.path(text, x, y, 14, weight=500, family="mono" if mono else "sans", fill=color, anchor=anchor)
         )
+
+    def heading(title: str, detail: str, y: int) -> None:
+        svg.append(g.path(title, 32, y, 26, weight=550, tracking=-0.045, fill=fg))
+        label(detail, 32, y + 25, dim)
+
+    def grid(ticks: range, x: int, width: int, top: int, bottom: int) -> None:
+        for tick in ticks:
+            tx = x + width * (tick - ticks[0]) / (ticks[-1] - ticks[0])
+            svg.append(f'<path d="M{tx} {top}V{bottom}" stroke="{line}" stroke-dasharray="3 4"/>')
+            label(str(tick), tx, bottom + 19, dim, mono=True, anchor="middle")
+
+    heading(
+        "Reconstruction quality",
+        "Adobe240 validation · 64 windows · ×4 spatial · PSNR-Y (dB), higher is better",
+        44,
     )
-    p.append(
-        g.path(
-            "ObsSplat (20.21M) · ×2–×8 space, arbitrary time · strict IEEE FP32 geometry · uint8 RGB host-to-host",
-            32,
-            58,
-            11.4,
-            family="sans",
-            weight=400,
-            fill=dim,
-        )
-    )
-    p.append(f'<path d="M32 72H868" stroke="{rule}" stroke-opacity="{rule_op}" stroke-width="1"/>')
-
-    # Subtle vertical panel divider
-    p.append(f'<path d="M448 86V406" stroke="{rule}" stroke-opacity="{rule_op}" stroke-width="1"/>')
-
-    # ------------------------------------------------------------------ Left: Dumbbell range chart
-    p.append(g.path("Real-world degradation board", 32, 102, 13.0, family="display", weight=600, fill=fg))
-    p.append(
-        g.path(
-            "×4 PSNR-Y (dB), higher is better",
-            428,
-            102,
-            10.2,
-            family="sans",
-            weight=400,
-            fill=dim,
-            anchor="end",
-        )
-    )
-
-    lx, ly = 32.0, 122.0
-    p.append(f'<circle cx="{lx + 4.0:.1f}" cy="{ly - 3.6:.1f}" r="3.8" fill="{primary}"/>')
-    p.append(g.path("ObsSplat", lx + 13, ly, 10.4, family="sans", weight=500, fill=fg))
-    lx += 13 + g.width("ObsSplat", 10.4, family="sans", weight=500) + 18
-    p.append(
-        f'<circle cx="{lx + 4.0:.1f}" cy="{ly - 3.6:.1f}" r="3.5" '
-        f'fill="{bg}" stroke="{base_col}" stroke-width="1.6"/>'
-    )
-    p.append(g.path("Clean-trained baseline", lx + 13, ly, 10.4, family="sans", fill=dim))
-    p.append(g.path("Gain (dB)", 428, ly, 10.0, family="sans", weight=500, fill=dim, anchor="end"))
-
-    x0_l, x1_l = 90.0, 324.0
-    y_top_l, y_bot_l = 136.0, 376.0
-    d_min, d_max = 22.0, 34.0
-
-    for tick in (22, 25, 28, 31, 34):
-        tx = x0_l + (tick - d_min) / (d_max - d_min) * (x1_l - x0_l)
-        p.append(
-            f'<path d="M{tx:.1f} {y_top_l:.1f}V{y_bot_l:.1f}" '
-            f'stroke="{rule}" stroke-opacity="{rule_op * 1.5 if tick == 22 else rule_op * 0.85}" stroke-width="1"/>'
-        )
-        p.append(g.path(f"{tick}", tx, y_bot_l + 15, 10.0, family="sans", fill=dim, anchor="middle"))
-    p.append(
-        g.path(
-            "PSNR-Y (dB) on Adobe240 valid (64 windows)",
-            (x0_l + x1_l) / 2.0,
-            y_bot_l + 32,
-            10.0,
-            family="sans",
-            fill=dim,
-            anchor="middle",
-        )
-    )
-
-    row_step = (y_bot_l - y_top_l) / len(DEGRADATION_BOARD)
-    for idx, (profile, ours, base) in enumerate(DEGRADATION_BOARD):
-        yc = y_top_l + (idx + 0.5) * row_step
-        p.append(
-            f'<path d="M{x0_l:.1f} {yc:.1f}H{x1_l:.1f}" '
-            f'stroke="{rule}" stroke-opacity="{rule_op * 0.55}" stroke-width="1"/>'
-        )
-        p.append(
-            g.path(
-                profile,
-                x0_l - 10,
-                yc + 3.4,
-                10.8,
-                family="sans",
-                weight=500,
-                fill=fg,
-                opacity=0.88,
-                anchor="end",
-            )
-        )
-        xo = x0_l + (ours - d_min) / (d_max - d_min) * (x1_l - x0_l)
-        xb = x0_l + (base - d_min) / (d_max - d_min) * (x1_l - x0_l)
-        delta = ours - base
-        span_col = primary if delta > 0 else base_col
-        p.append(
-            f'<path d="M{xb:.1f} {yc:.1f}H{xo:.1f}" stroke="{span_col}" stroke-width="2.2" '
-            f'stroke-opacity="{"0.85" if delta > 0 else "0.7"}" stroke-linecap="round"/>'
-        )
-        p.append(
-            f'<circle cx="{xb:.1f}" cy="{yc:.1f}" r="3.6" fill="{bg}" stroke="{base_col}" stroke-width="1.6"/>'
-        )
-        p.append(
-            f'<circle cx="{xo:.1f}" cy="{yc:.1f}" r="4.1" fill="{primary}" stroke="{bg}" stroke-width="1.1"/>'
-        )
-        p.append(
-            g.path(f"{ours:.2f}", 376.0, yc + 3.4, 10.4, family="sans", weight=500, fill=fg, anchor="end")
-        )
-        delta_str = f"+{delta:.2f}" if delta > 0 else f"−{abs(delta):.2f}"
-        p.append(
-            g.path(
-                delta_str,
-                428.0,
-                yc + 3.4,
-                10.4,
-                family="sans",
-                weight=600 if delta > 0 else 400,
-                fill=gain_col if delta > 0 else dim,
-                anchor="end",
-            )
-        )
-
-    # ------------------------------------------------------------------ Right: GH200 & RTX 5090 Throughput
-    p.append(g.path("End-to-end throughput", 468, 102, 13.0, family="display", weight=600, fill=fg))
-    p.append(
-        g.path("FPS, higher is better", 868, 102, 10.2, family="sans", weight=400, fill=dim, anchor="end")
-    )
-
-    rx, ry = 468.0, 122.0
-    for col, lbl in [
-        (primary, "GH200 (Hopper)"),
-        (secondary, "RTX 5090 (Blackwell)"),
-    ]:
-        p.append(f'<rect x="{rx:.1f}" y="{ry - 6.8:.1f}" width="10" height="6.4" rx="1.8" fill="{col}"/>')
-        p.append(g.path(lbl, rx + 14, ry, 10.4, family="sans", weight=500, fill=fg))
-        rx += 14 + g.width(lbl, 10.4, family="sans", weight=500) + 22
-
-    x0_r, x1_r = 564.0, 860.0
-    y_top_r, y_bot_r = 138.0, 336.0
-    f_max = 400.0
-
-    for tick in (0, 100, 200, 300, 400):
-        tx = x0_r + (tick / f_max) * (x1_r - x0_r)
-        p.append(
-            f'<path d="M{tx:.1f} {y_top_r:.1f}V{y_bot_r:.1f}" '
-            f'stroke="{rule}" stroke-opacity="{rule_op * 1.5 if tick == 0 else rule_op * 0.85}" stroke-width="1"/>'
-        )
-        p.append(g.path(f"{tick}", tx, y_bot_r + 16, 10.0, family="sans", fill=dim, anchor="middle"))
-
-    wl_step = (y_bot_r - y_top_r) / len(WORKLOAD_THROUGHPUT)
-    gbh = 11.0
-    ggap = 5.0
-    for idx, (wl_name, wl_res, fps_gh200, fps_5090) in enumerate(WORKLOAD_THROUGHPUT):
-        yc = y_top_r + (idx + 0.5) * wl_step
-        p.append(g.path(wl_name, x0_r - 12, yc - 2.0, 11.2, family="sans", weight=600, fill=fg, anchor="end"))
-        p.append(g.path(wl_res, x0_r - 12, yc + 11.5, 9.4, family="sans", fill=dim, anchor="end"))
-        bars = [
-            (fps_gh200, primary, -(gbh / 2.0 + ggap / 2.0), True),
-            (fps_5090, secondary, +(gbh / 2.0 + ggap / 2.0), False),
+    label("Input", 32, 108, dim)
+    svg += [
+        f'<rect x="466" y="99" width="8" height="8" stroke="{dim}" stroke-width="1.5"/>',
+        f'<rect x="601" y="98" width="10" height="10" fill="{blue}"/>',
+    ]
+    for name, x, color in [("Clean-trained", 574, dim), ("ObsSplat", 679, blue), ("Gain", 768, dim)]:
+        label(name, x, 108, color, anchor="end")
+    grid(range(22, 35, 3), 122, 332, 114, 359)
+    for i, (profile, ours, base) in enumerate(DEGRADATION_BOARD):
+        y = 131 + i * 30
+        label(profile, 32, y + 5)
+        x0 = 122 + (base - 22) * 332 / 12
+        x1 = 122 + (ours - 22) * 332 / 12
+        # Separate only overlapping markers, preserving their exact horizontal positions.
+        offset = 5 if abs(x1 - x0) < 10 else 0
+        svg += [
+            f'<path d="M{x0:.2f} {y + offset}L{x1:.2f} {y - offset}" stroke="{blue}" stroke-width="2"/>',
+            f'<rect x="{x0 - 4:.2f}" y="{y + offset - 4}" width="8" height="8" fill="{t["bg"]}" stroke="{dim}" stroke-width="1.5"/>',
+            f'<rect x="{x1 - 5:.2f}" y="{y - offset - 5}" width="10" height="10" fill="{blue}"/>',
         ]
-        for val, col_fill, dy, is_top in bars:
-            bw = max(4.0, (val / f_max) * (x1_r - x0_r))
-            by = yc + dy - gbh / 2.0
-            p.append(
-                f'<rect x="{x0_r:.1f}" y="{by:.1f}" width="{bw:.1f}" height="{gbh:.1f}" rx="2.5" fill="{col_fill}"/>'
-            )
-            p.append(
-                g.path(
-                    f"{val:.1f}",
-                    x0_r + bw + 7.0,
-                    yc + dy + 3.5,
-                    10.2,
-                    family="sans",
-                    weight=600 if is_top else 500,
-                    fill=fg,
-                    opacity=0.95 if is_top else 0.85,
-                )
-            )
+        label(f"{base:.2f}", 574, y + 5, dim, mono=True, anchor="end")
+        label(f"{ours:.2f}", 679, y + 5, blue, mono=True, anchor="end")
+        delta = ours - base
+        label(
+            f"{delta:+.2f}".replace("-", "−"), 768, y + 5, fg if delta > 0 else dim, mono=True, anchor="end"
+        )
 
-    # Single sleek readout for tiled 1440p (too small for a 0-400 linear axis)
-    p.append(
-        f'<rect x="468" y="366" width="400" height="40" rx="8" fill="{surface}" '
-        f'stroke="{rule}" stroke-opacity="{rule_op * 1.1}" stroke-width="1"/>'
+    heading(
+        "End-to-end throughput",
+        "Host-to-host · uint8 RGB · IEEE FP32 geometry · frames per second, higher is better",
+        450,
     )
-    p.append(g.path("×2 tiled (720p to 1440p)", 482, 390, 10.4, family="sans", weight=500, fill=dim))
-    p.append(f'<circle cx="672" cy="386.5" r="3.2" fill="{primary}"/>')
-    p.append(g.path(f"{TILED_1440P[0]:.2f} FPS", 681, 390, 10.6, family="sans", weight=600, fill=fg))
-    p.append(f'<circle cx="776" cy="386.5" r="3.2" fill="{secondary}"/>')
-    p.append(g.path(f"{TILED_1440P[1]:.2f} FPS", 785, 390, 10.6, family="sans", weight=600, fill=fg))
+    for x, device, fill in [(504, "GH200", blue), (633, "RTX 5090", "url(#s2)")]:
+        svg.append(f'<rect x="{x}" y="436" width="20" height="14" fill="{fill}"/>')
+        label(device, x + 28, 448)
+    grid(range(0, 401, 100), 174, 552, 496, 669)
+    for i, (workload, resolution, hopper, blackwell) in enumerate(WORKLOAD_THROUGHPUT):
+        y = 522 + i * 60
+        label(workload, 32, y - 2, mono=True)
+        label(resolution, 32, y + 16, dim)
+        for value, offset, fill in [(hopper, -18, blue), (blackwell, 4, "url(#s2)")]:
+            width = value * 552 / 400
+            svg.append(f'<rect x="174" y="{y + offset}" width="{width:.2f}" height="14" fill="{fill}"/>')
+            label(f"{value:.1f}", 184 + width, y + offset + 12, mono=True)
 
-    return (
-        f'<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" '
-        f'viewBox="0 0 {w} {h}" fill="none" role="img" '
-        f'aria-label="ObsSplat real-world degradation PSNR-Y board and GH200 / RTX 5090 inference throughput">\n'
-        f'<defs><clipPath id="card"><rect width="{w}" height="{h}" rx="12"/></clipPath></defs>\n'
-        f'<g clip-path="url(#card)">\n'
-        + "\n".join(p)
-        + f'\n<rect x="0.5" y="0.5" width="{w - 1}" height="{h - 1}" rx="11.5" stroke="{border}" stroke-width="1"/>\n'
-        "</g>\n</svg>\n"
+    # The tiled workload is too small for the shared 400 FPS scale.
+    label("×2 tiled · 720p to 1440p", 32, 726, dim)
+    label(f"GH200  {TILED_1440P[0]:.2f} FPS", 374, 726, mono=True)
+    label(f"RTX 5090  {TILED_1440P[1]:.2f} FPS", 768, 726, mono=True, anchor="end")
+    return _svg(
+        800, 752, "ObsSplat reconstruction quality and end-to-end inference throughput", "\n".join(svg)
     )
 
 
@@ -879,30 +491,24 @@ def _find_fonts(fonts_dir: Path | None) -> tuple[Path, Path]:
         candidates.append(Path(env_dir).expanduser())
     candidates.append(REPO_ROOT / "docs/node_modules/@fontsource-variable")
 
-    disp = text = None
     for base in candidates:
-        d_ttf = base / "FunnelDisplay[wght].ttf"
-        t_ttf = base / "FunnelSans[wght].ttf"
-        if d_ttf.is_file() and t_ttf.is_file():
-            disp, text = d_ttf, t_ttf
-            break
-        d_woff = base / "funnel-display/files/funnel-display-latin-wght-normal.woff2"
-        t_woff = base / "funnel-sans/files/funnel-sans-latin-wght-normal.woff2"
-        if d_woff.is_file() and t_woff.is_file():
-            disp, text = d_woff, t_woff
-            break
-    if disp is None or text is None:
-        raise FileNotFoundError(
-            "Funnel Display and Funnel Sans fonts not found; pass --fonts-dir with FunnelDisplay[wght].ttf & FunnelSans[wght].ttf"
-        )
-    return disp, text
+        sans = base / "geist/files/geist-latin-wght-normal.woff2"
+        mono = base / "geist-mono/files/geist-mono-latin-wght-normal.woff2"
+        if sans.is_file() and mono.is_file():
+            return sans, mono
+    raise FileNotFoundError("Geist Sans and Mono not found. Run make -C docs install or pass --fonts-dir.")
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(
         description="Render all ObsSplat LatrixLabs brand banners, buttons, and comparison SVGs."
     )
-    parser.add_argument("--fonts-dir", type=Path, default=None, help="directory with Funnel variable fonts")
+    parser.add_argument(
+        "--fonts-dir",
+        type=Path,
+        default=None,
+        help="@fontsource-variable directory with Geist and Geist Mono",
+    )
     parser.add_argument(
         "--out-dir",
         type=Path,
@@ -911,16 +517,18 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    disp, text = _find_fonts(args.fonts_dir)
-    outliner = Outliner(disp, text)
+    outliner = Outliner(*_find_fonts(args.fonts_dir))
     brand_dir = args.out_dir / "brand"
     readme_dir = args.out_dir / "readme"
     brand_dir.mkdir(parents=True, exist_ok=True)
     readme_dir.mkdir(parents=True, exist_ok=True)
 
-    for theme in ("dark", "light"):
+    for theme, palette in THEMES.items():
+        art = _art(palette)
+        frames = brand_dir / f"frames-{theme}.svg"
+        frames.write_text(_svg(680, 420, "Video frames at increasing resolution", art), encoding="utf-8")
         b_dst = brand_dir / f"banner-{theme}.svg"
-        b_dst.write_text(render_banner(outliner, theme), encoding="utf-8")
+        b_dst.write_text(render_banner(outliner, palette, art), encoding="utf-8")
         print(f"wrote {b_dst} ({b_dst.stat().st_size} bytes)")
 
         for key in LUCIDE_BUTTONS:
@@ -937,7 +545,7 @@ def main() -> None:
         print(f"wrote {demo_dst} ({demo_dst.stat().st_size} bytes)")
 
         c_dst = readme_dir / f"comparison-{theme}.svg"
-        c_dst.write_text(render_comparison(outliner, theme), encoding="utf-8")
+        c_dst.write_text(render_comparison(outliner, palette), encoding="utf-8")
         print(f"wrote {c_dst} ({c_dst.stat().st_size} bytes)")
 
 

@@ -1,132 +1,142 @@
 <script setup lang="ts">
 import { withBase } from 'vitepress'
-import SplatArt from './SplatArt.vue'
 </script>
 
 <template>
   <section class="lx-hero">
-    <div class="lx-hero__text">
-      <slot />
-      <div class="lx-hero__actions">
-        <a class="lx-btn lx-btn--primary" :href="withBase('/quick-start-guide')">Quick Start</a>
-        <a class="lx-btn" :href="withBase('/performance/protocol-results')">Results</a>
+    <div class="lx-hero__layout">
+      <div class="lx-hero__text">
+        <div class="lx-hero__label"><span aria-hidden="true">░▒▓█</span> Perception</div>
+        <slot />
+        <div class="lx-hero__actions">
+          <a class="lx-btn lx-btn--primary" :href="withBase('/quick-start-guide')">Quick Start</a>
+          <a class="lx-btn" :href="withBase('/performance/protocol-results')">Results</a>
+        </div>
       </div>
-    </div>
-    <div class="lx-hero__art" aria-hidden="true">
-      <SplatArt />
+      <div class="lx-hero__art" aria-hidden="true"></div>
     </div>
   </section>
 </template>
 
 <style scoped>
-/* The split stage of the README banner: typography on the page background on the left, the
-   splat art in a raised, dotted studio viewport on the right. */
 .lx-hero {
+  --ink: #101113;
+  --blue: #254add;
+  --paper: #fff;
+  --rule: #dce0e7;
   container-type: inline-size;
-  position: relative;
-  display: grid;
-  grid-template-columns: minmax(0, 0.92fr) minmax(0, 1.08fr);
-  min-height: 300px;
-  margin: 0 0 40px;
-  border: 1px solid var(--vp-c-divider);
-  border-radius: var(--lx-radius);
+  margin-bottom: 40px;
+  background: var(--paper);
+  border: 1px solid var(--rule);
+  border-radius: 12px;
   overflow: hidden;
-  background-color: var(--vp-c-bg);
+}
+
+.dark .lx-hero {
+  --ink: #f7f8fa;
+  --blue: #90afff;
+  --paper: #0b0c0f;
+  --rule: #303540;
+}
+
+.lx-hero__layout {
+  display: grid;
+  grid-template-columns: 47% 53%;
+  align-items: center;
+}
+
+.lx-hero__text {
+  padding: 5cqw 0 5cqw 5cqw;
+}
+
+.lx-hero__label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font: 500 13px/1.4 var(--vp-font-family-mono);
+  color: var(--blue);
+}
+
+.lx-hero__label span {
+  letter-spacing: 2px;
+}
+
+.lx-hero__text :slotted(h1) {
+  margin: 20px 0 0;
+  padding: 0;
+  border: 0;
+  color: var(--ink);
+  font: 520 clamp(30px, 5.35cqw, 58px)/1.04 var(--vp-font-family-base);
+  letter-spacing: -0.055em;
+  overflow-wrap: normal;
 }
 
 .lx-hero :deep(.header-anchor) {
   display: none;
 }
 
-.lx-hero__art {
-  position: relative;
-  display: flex;
-  align-items: center;
-  border-left: 1px solid var(--vp-c-divider);
-  /* The viewport colour behind the letterboxed SVG, as in the banner. */
-  background: #f1f3f6;
-}
-
-.dark .lx-hero__art {
-  background: #080808;
-}
-
-.lx-hero__text {
-  position: relative;
-  z-index: 1;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  padding: 32px;
-}
-
-.lx-hero__text :slotted(h1) {
-  margin: 0;
-  padding: 0;
-  border: 0;
-  font-size: 40px;
-  line-height: 1.05;
-  font-weight: 560;
-  letter-spacing: -0.04em;
-  overflow-wrap: normal;
-}
-
 .lx-hero__actions {
   display: flex;
   flex-wrap: wrap;
   gap: 10px;
-  margin-top: 28px;
+  margin-top: 26px;
 }
 
 .lx-btn {
   display: inline-flex;
   align-items: center;
-  height: 36px;
+  height: 38px;
   padding: 0 16px;
-  border: 1px solid var(--vp-c-border);
-  border-radius: var(--lx-radius);
-  background: var(--vp-c-bg);
-  color: var(--vp-c-text-1);
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  color: var(--ink);
   font-size: 14px;
   font-weight: 500;
   text-decoration: none;
-  transition: background-color 0.2s, border-color 0.2s;
-}
-
-.lx-btn:hover {
-  border-color: var(--vp-c-text-3);
-  color: var(--vp-c-text-1);
 }
 
 .lx-btn--primary {
-  border-color: transparent;
-  background: var(--vp-button-brand-bg);
-  color: var(--vp-button-brand-text);
+  color: var(--paper);
+  background: var(--ink);
+  border-color: var(--ink);
 }
 
-.lx-btn--primary:hover {
-  border-color: transparent;
-  background: var(--vp-button-brand-hover-bg);
-  color: var(--vp-button-brand-hover-text);
+.lx-btn:is(:hover, :focus-visible) {
+  background: var(--blue);
+  border-color: var(--blue);
+  color: var(--paper);
 }
 
-/* Narrow heroes stack the art under the text. */
-@container (max-width: 640px) {
-  .lx-hero {
-    grid-template-columns: minmax(0, 1fr);
-    min-height: 0;
+.lx-hero__art {
+  aspect-ratio: 680 / 420;
+  background: url('../../../_static/brand/frames-light.svg') center / contain no-repeat;
+}
+
+.dark .lx-hero__art {
+  background-image: url('../../../_static/brand/frames-dark.svg');
+}
+
+@container (max-width: 580px) {
+  .lx-hero__layout {
+    grid-template-columns: 100%;
+  }
+
+  .lx-hero__text {
+    padding: 24px 7cqw 10px;
+  }
+
+  .lx-hero__text :slotted(h1) {
+    font-size: clamp(26px, 9cqw, 42px);
+    margin-top: 16px;
+  }
+
+  .lx-hero__actions {
+    margin-top: 20px;
   }
 
   .lx-hero__art {
-    aspect-ratio: 664 / 400;
-    border-left: 0;
-    border-top: 1px solid var(--vp-c-divider);
-  }
-}
-
-@container (max-width: 520px) {
-  .lx-hero__text :slotted(h1) {
-    font-size: 32px;
+    width: min(100%, 380px);
+    justify-self: center;
   }
 }
 </style>
