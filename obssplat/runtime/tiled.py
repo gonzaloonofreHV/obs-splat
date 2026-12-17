@@ -19,6 +19,136 @@ import torch.nn.functional as F
 
 from obssplat.models.clip_model import CORE_SCALE, ClipModel
 
+DEFAULT_TILE = 448
+AUTO_TILE_CANDIDATES = (448, 384, 320, 256, 192, 128)
+
+
+def auto_tile_size(
+    h: int,
+    w: int,
+    scale: int,
+    device: torch.device | str,
+    *,
+    overlap: int = 32,
+    halo: int = 16,
+    encode_window: int | None = 20,
+    triton_active: bool | None = None,
+    gluon_active: bool | None = None,
+    free_bytes: int | None = None,
+) -> int:
+    """Choose the largest LR tile size that fits comfortably in available GPU VRAM.
+
+    Calibrated against measured 20-frame peak reserved VRAM across all three CUDA backends
+    (``triton+gluon``, portable ``triton``, and pure ``pytorch``). Returns ``448`` on CPU or
+    high-VRAM GPUs and steps down smoothly (``384 -> 320 -> 256 -> 192 -> 128``) on 6-24 GiB
+    cards or shared ComfyUI sessions so frames do not OOM.
+    """
+    dev = torch.device(device)
+    if dev.type != "cuda":
+        return DEFAULT_TILE
+    if free_bytes is None:
+        try:
+            free_bytes, _ = torch.cuda.mem_get_info(dev)
+        except Exception:
+            try:
+                free_bytes = torch.cuda.get_device_properties(dev).total_memory
+            except Exception:
+                return DEFAULT_TILE
+    if triton_active is None:
+        from obssplat.utils.triton_compat import triton_enabled
+
+        triton_active = triton_enabled()
+    if gluon_active is None:
+        if triton_active:
+            from obssplat.utils.triton_compat import gluon_supported
+
+            gluon_active = gluon_supported()
+        else:
+            gluon_active = False
+
+    # Keep ~28% of live free VRAM for render batches, stitch canvas, and OS/WDDM overhead.
+    usable = max(512 << 20, int(free_bytes * 0.72))
+    win = max(2, int(encode_window or 20))
+    # Empirically measured peak reserved bytes per (frame * LR pixel) over a 20-frame encode:
+    #   portable Triton (no Gluon): ~3550 B/fpx
+    #   Triton + Gluon (3.8+ Linux): ~4450 B/fpx
+    #   Pure PyTorch CUDA fallback:  ~4950 B/fpx
+    if not triton_active:
+        enc_bytes_per_fpx = 5000
+    elif gluon_active:
+        enc_bytes_per_fpx = 4450
+    else:
+        enc_bytes_per_fpx = 3600
+    render_headroom_per_px = max(CORE_SCALE**2, scale**2) * 64
+    base_reserve = 512 << 20
+
+    for candidate in AUTO_TILE_CANDIDATES:
+        eh = min(h, candidate + 2 * halo)
+        ew = min(w, candidate + 2 * halo)
+        patch_px = eh * ew
+        est = base_reserve + win * patch_px * enc_bytes_per_fpx + patch_px * render_headroom_per_px
+        if est <= usable:
+            return candidate
+    return AUTO_TILE_CANDIDATES[-1]
+
+
+def resolve_tile_plan(
+    tile: int | str | None,
+    h: int,
+    w: int,
+    scale: int,
+    device: torch.device | str,
+    *,
+    overlap: int = 32,
+    halo: int = 16,
+    encode_window: int | None = 20,
+) -> tuple[int, int]:
+    """Resolve ``tile`` (``'auto'``, ``0``, ``None``, or manual int) and clamp ``overlap`` safely."""
+    is_auto = tile is None or tile == 0 or (isinstance(tile, str) and tile.strip().lower() == "auto")
+    if is_auto:
+        resolved = auto_tile_size(
+            h, w, scale, device, overlap=overlap, halo=halo, encode_window=encode_window
+        )
+        # Ensure overlap stays strictly smaller than the chosen auto-tile (<= 25% of tile).
+        max_ov = max(8, (resolved // 4) // 8 * 8)
+        eff_overlap = min(overlap, max_ov) if overlap > 0 else 0
+        return resolved, eff_overlap
+    if isinstance(tile, str):
+        try:
+            val = int(tile.strip())
+        except ValueError as exc:
+            raise ValueError(f"tile must be 'auto' or a positive integer, got {tile!r}") from exc
+    else:
+        val = int(tile)
+    if val < 1:
+        raise ValueError(f"tile must be 'auto' (or 0) or a positive integer, got {tile!r}")
+    return val, overlap
+
+
+def _tile_group_plan(
+    h: int,
+    w: int,
+    scale: int,
+    device: torch.device,
+    max_group_bytes: int,
+) -> tuple[int, torch.device]:
+    """Choose per-group output frame count and stitching device (GPU, or CPU RAM for 4K/8K)."""
+    frame_bytes = max(1, 3 * h * scale * w * scale * 4)
+    if device.type != "cuda":
+        return max(1, int(max_group_bytes // frame_bytes)), device
+    eff_budget = max_group_bytes
+    try:
+        free_mem, _ = torch.cuda.mem_get_info(device)
+        # Keep the GPU stitch canvas within 1/8 of live free VRAM so tile encode + render keep headroom.
+        eff_budget = min(max_group_bytes, max(128 << 20, free_mem // 8))
+    except Exception:
+        pass
+    # Very large frames (e.g. 8K FP32 ~380 MiB/frame) or low-VRAM sessions stitch in CPU RAM.
+    if frame_bytes >= (256 << 20) or frame_bytes * 2 > eff_budget:
+        cpu_budget = min(max_group_bytes, 2 << 30)
+        return max(1, int(cpu_budget // frame_bytes)), torch.device("cpu")
+    return max(1, int(eff_budget // frame_bytes)), device
+
 
 def starts(length: int, tile: int, overlap: int) -> list[int]:
     """Tile origins covering [0, length): stride tile − overlap, the last flush with the end."""
@@ -69,7 +199,7 @@ def tiled_video(
     exposure: torch.Tensor | None = None,
     targets: tuple[torch.Tensor, torch.Tensor] | None = None,
     *,
-    tile: int = 448,
+    tile: int | str = "auto",
     overlap: int = 32,
     halo: int = 16,
     max_group_bytes: int = 8 << 30,
@@ -77,7 +207,18 @@ def tiled_video(
     """``ClipModel.video`` with spatial tiling (see the module docstring)."""
     frames = lr.float() / 255.0 if lr.dtype == torch.uint8 else lr  # [T, 3, h, w]
     num_in, _, h, w = frames.shape
-    if max(h, w) <= tile:
+    s, dev = space_scale, frames.device
+    tile_sz, eff_overlap = resolve_tile_plan(
+        tile,
+        h,
+        w,
+        s,
+        dev,
+        overlap=overlap,
+        halo=halo,
+        encode_window=getattr(model, "encode_window", 20),
+    )
+    if max(h, w) <= tile_sz:
         yield from model.video(lr, space_scale, time_scale, exposure, targets)
         return
     if halo < 0:
@@ -86,11 +227,11 @@ def tiled_video(
         if len(exposure) != num_in:
             raise ValueError(f"exposure for {len(exposure)} frames, the clip has {num_in}")
         exposure = exposure.to(frames.device, torch.float32)
-    s, dev = space_scale, frames.device
     total = (num_in - 1) * time_scale + 1
-    boxes = tile_boxes(h, w, tile, overlap)
-    weights = [blend_weights(b, h, w, s, overlap, dev) for b in boxes]
-    norm = torch.zeros(h * s, w * s, device=dev)
+    group, stitch_dev = _tile_group_plan(h, w, s, dev, max_group_bytes)
+    boxes = tile_boxes(h, w, tile_sz, eff_overlap)
+    weights = [blend_weights(b, h, w, s, eff_overlap, stitch_dev) for b in boxes]
+    norm = torch.zeros(h * s, w * s, device=stitch_dev)
     for (y0, x0, y1, x1), wt in zip(boxes, weights, strict=True):
         norm[y0 * s : y1 * s, x0 * s : x1 * s] += wt
     if not bool((norm > 0).all()):
@@ -102,7 +243,6 @@ def tiled_video(
             int(t_int.min()) < 0 or int(t_int.max()) > num_in - 2 or bool((t_int.diff() < 0).any())
         ):
             raise ValueError("target intervals must be ascending and within [0, T − 2]")
-    group = max(1, int(max_group_bytes // (3 * h * s * w * s * 4)))
     # boxes by their encoded context (box + halo, clipped to the frame): boxes whose contexts coincide
     # (a frame barely wider than one tile) read the same patch, so its encode and renders are shared
     contexts: dict[tuple[int, int, int, int], list] = {}
@@ -119,7 +259,7 @@ def tiled_video(
                 interval, tau = t_int[sel] - w0, t_tau[sel]
             for g0 in range(0, len(tau), group):
                 iv, ta = interval[g0 : g0 + group], tau[g0 : g0 + group]
-                out = torch.zeros(len(ta), 3, h * s, w * s, device=dev)
+                out = torch.zeros(len(ta), 3, h * s, w * s, device=stitch_dev)
                 for (cy0, cx0, cy1, cx1), members in contexts.items():
                     patch = frames[w0:w1, :, cy0:cy1, cx0:cx1].unsqueeze(0)
                     window = None if exposure is None else exposure[w0:w1].unsqueeze(0)
@@ -149,8 +289,10 @@ def tiled_video(
                                 )
                         for (y0, x0, y1, x1), wt in members:
                             oy, ox = (y0 - cy0) * s, (x0 - cx0) * s
-                            crop = o[:, :, oy : oy + (y1 - y0) * s, ox : ox + (x1 - x0) * s]
-                            out[c0:c1, :, y0 * s : y1 * s, x0 * s : x1 * s] += crop.float() * wt
+                            crop = o[:, :, oy : oy + (y1 - y0) * s, ox : ox + (x1 - x0) * s].float()
+                            if stitch_dev != crop.device:
+                                crop = crop.to(stitch_dev)
+                            out[c0:c1, :, y0 * s : y1 * s, x0 * s : x1 * s] += crop * wt
                     del state
                 yield out / norm
 
@@ -165,7 +307,7 @@ def roi_video(
     exposure: torch.Tensor | None = None,
     *,
     halo: int = 16,
-    tile: int = 448,
+    tile: int | str = "auto",
     overlap: int = 32,
 ) -> Iterator[torch.Tensor]:
     """Region-of-interest render: the LR box (y0, x0, y1, x1) at ``space_scale`` with

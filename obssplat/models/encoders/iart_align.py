@@ -90,6 +90,8 @@ class ImplicitWarp(nn.Module):
             and not torch.is_grad_enabled()
         ):
             return self._forward_native(y, x, flow, bf16_out)
+        if not torch.is_grad_enabled() and y.is_cuda and n * h * w > 65536:
+            return self._forward_cuda_chunked(y, x, flow)
         with torch.autocast(y.device.type, enabled=False):
             flow = flow.float()
             ys, xs = torch.meshgrid(
@@ -119,6 +121,44 @@ class ImplicitWarp(nn.Module):
             ((query * key).sum(-1) * d**-0.5).float().softmax(dim=3).to(value.dtype)
         )  # [N, H, W, taps, heads]
         return (attn.unsqueeze(-1) * value).sum(3).reshape(n, h, w, c)
+
+    def _forward_cuda_chunked(self, y: torch.Tensor, x: torch.Tensor, flow: torch.Tensor) -> torch.Tensor:
+        """Row-chunked no-grad CUDA fallback that bounds intermediate ``[N, H, W, taps, C+pe]`` VRAM."""
+        n, h, w, c = y.shape
+        taps = self.window**2
+        d = c // self.heads
+        row_chunk = max(16, min(h, 32768 // max(w, 1)))
+        xs = torch.arange(w, device=y.device, dtype=torch.float32)
+        y_flat = y.reshape(n, h * w, c)
+        out = x.new_empty((n, h, w, c))
+        for b_idx in range(n):
+            y_src = y_flat[b_idx : b_idx + 1]
+            for y0 in range(0, h, row_chunk):
+                y1 = min(h, y0 + row_chunk)
+                rows = y1 - y0
+                with torch.autocast(y.device.type, enabled=False):
+                    fl = flow[b_idx : b_idx + 1, y0:y1].float()
+                    ys = torch.arange(y0, y1, device=y.device, dtype=torch.float32)
+                    gy, gx = torch.meshgrid(ys, xs, indexing="ij")
+                    pos = torch.stack([gy + fl[..., 1], gx + fl[..., 0]], dim=-1)
+                    base = pos.floor()
+                    frac = pos - base
+                    idx = base.long().unsqueeze(-2) + self.offsets
+                    iy, ix = idx[..., 0].clamp(0, h - 1), idx[..., 1].clamp(0, w - 1)
+                    frac_encoding = sine_encoding(frac, self.pe_dim // 2, self.window)
+                flat = (iy * w + ix).reshape(1, rows * w * taps, 1).expand(-1, -1, c)
+                patch = y_src.gather(1, flat).view(1, rows, w, taps, c)
+                patch_enc = self.patch_encoding.to(y.dtype).expand(1, rows, w, taps, self.pe_dim)
+                keys_in = torch.cat([patch, patch_enc], dim=-1)
+                x_strip = x[b_idx : b_idx + 1, y0:y1]
+                query = self.q(torch.cat([x_strip, frac_encoding.to(x.dtype)], dim=-1))
+                key, value = self.k(keys_in), self.v(keys_in)
+                query = query.view(1, rows, w, 1, self.heads, d)
+                key = key.view(1, rows, w, taps, self.heads, d)
+                value = value.view(1, rows, w, taps, self.heads, d)
+                attn = ((query * key).sum(-1) * d**-0.5).float().softmax(dim=3).to(value.dtype)
+                out[b_idx : b_idx + 1, y0:y1] = (attn.unsqueeze(-1) * value).sum(3).reshape(1, rows, w, c)
+        return out
 
     def _forward_native(
         self, y: torch.Tensor, x: torch.Tensor, flow: torch.Tensor, bf16_out: bool = False

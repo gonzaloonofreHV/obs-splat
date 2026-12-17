@@ -99,6 +99,10 @@ class EncodeGraphs:
 
     @staticmethod
     def eligible(model: torch.nn.Module, frames: torch.Tensor) -> bool:
+        from obssplat.utils.triton_compat import cuda_graphs_supported
+
+        if not cuda_graphs_supported():
+            return False
         if not (frames.is_cuda and frames.ndim == 5 and frames.shape[0] == 1):
             return False
         if model.training or torch.is_grad_enabled() or torch.cuda.is_current_stream_capturing():
@@ -131,6 +135,18 @@ class EncodeGraphs:
         entry = self._entries.get(key)
         if entry is None:
             state = _encode(model, frames, exposure, prefix, owned)
+            # Avoid capturing into a private graph pool when free VRAM headroom is tight
+            # (prevents cudaMalloc crashes in shared-GPU environments such as ComfyUI).
+            t, h, w = frames.shape[1], frames.shape[-2], frames.shape[-1]
+            est_graph_bytes = t * h * w * (6 << 10)
+            has_headroom = True
+            try:
+                free_mem, _ = torch.cuda.mem_get_info(frames.device)
+                has_headroom = free_mem > max(2 << 30, 3 * est_graph_bytes)
+            except Exception:
+                has_headroom = True
+            if not has_headroom:
+                return state
             with torch.cuda.device(frames.device):
                 pool = self._pools.get(frames.device)
                 if pool is None:

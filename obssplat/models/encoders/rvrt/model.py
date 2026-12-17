@@ -23,17 +23,32 @@ from obssplat.models.encoders.rvrt.deform_attn import cpu_impl as deform_attn_im
 from obssplat.models.encoders.rvrt.deform_attn import deform_attn, deform_attn_triton
 from obssplat.models.encoders.rvrt.layers import Mlp, RSTBWithInputConv, flow_warp
 from obssplat.models.flow.raft import ClipFlows
+from obssplat.utils.triton_compat import gluon_supported, triton_enabled
 
 _plane_conv = None
 if deform_attn_triton is not None:
-    try:
-        from obssplat.models.encoders.rvrt.branch_hopper import convolve as _plane_conv
-    except ImportError:  # Triton without Hopper im2col descriptors
-        pass
+    if gluon_supported():
+        try:
+            from obssplat.models.encoders.rvrt.branch_hopper import convolve as _plane_conv
+        except (ImportError, AttributeError):  # Triton without Hopper im2col descriptors
+            pass
 
     from obssplat.models.encoders.rvrt.branch_flows import branch_flows
     from obssplat.models.encoders.rvrt.guided_sample import guided_alignment
     from obssplat.models.encoders.rvrt.shallow_input import shallow_input
+
+
+def _get_plane_conv():
+    global _plane_conv
+    if not gluon_supported():
+        return None
+    if _plane_conv is None and deform_attn_triton is not None:
+        try:
+            from obssplat.models.encoders.rvrt.branch_hopper import convolve as _pc
+        except (ImportError, AttributeError):
+            return None
+        _plane_conv = _pc
+    return _plane_conv
 
 
 IMAGENET_MEAN = (0.485, 0.456, 0.406)
@@ -43,11 +58,21 @@ _batched_inputs = False
 _iart_pair = None
 
 
+def _bf16_cuda_infer(x: torch.Tensor) -> bool:
+    return (
+        x.is_cuda
+        and not torch.is_grad_enabled()
+        and torch.is_autocast_enabled("cuda")
+        and torch.get_autocast_dtype("cuda") == torch.bfloat16
+    )
+
+
 def _use_planes(x: torch.Tensor, cfg: RVRTConfig) -> bool:
     return (
         _batched_inputs
-        and _plane_conv is not None
+        and _get_plane_conv() is not None
         and _iart_pair is not None
+        and triton_enabled()
         and cfg.align == "iart"
         and cfg.dim == 128
         and cfg.iart_heads == 4
@@ -187,6 +212,7 @@ class GuidedDeformAttn(nn.Module):
         m = self.implicit
         if (
             _iart_pair is not None
+            and triton_enabled()
             and m is not None
             and m.window == 2
             and m.dim == 128
@@ -246,6 +272,7 @@ class GuidedDeformAttn(nn.Module):
         x = x.reshape(n * clip, h, w, -1)
         if (
             q.is_cuda
+            and triton_enabled()
             and not torch.is_grad_enabled()
             and deform_attn_triton is not None
             and all(x.is_contiguous() for x in (q, k, v))
@@ -448,6 +475,22 @@ class RVRT(nn.Module):
     def shallow_features(self, lqs: torch.Tensor, extra: torch.Tensor | None = None) -> torch.Tensor:
         """The shallow extractor's features ``[B, T, H, W, dim]``: a function of each frame alone (per-frame
         convolution, windows of one frame, per-token norms)."""
+        b, t, h, w = lqs.shape[:4]
+        if _bf16_cuda_infer(lqs) and t > self.cfg.clip:
+            # feat_extract has temporal window 1 (per-frame); chunking by clip keeps peak VRAM
+            # bounded when the Gluon plane-bank path is unavailable (Triton < 3.8 / Windows / PyTorch).
+            step = self.cfg.clip
+            prepared = self.feat_extract.prepare_windows((step, h, w))
+            out = lqs.new_empty((b, t, h, w, self.cfg.dim), dtype=torch.bfloat16)
+            for start in range(0, t, step):
+                stop = min(t, start + step)
+                prep = prepared if stop - start == step else None
+                conv_out = self.feat_extract.conv_in(lqs[:, start:stop])
+                delta = None if extra is None else extra[:, start:stop]
+                out[:, start:stop] = self.feat_extract.body(
+                    conv_out, input_delta=delta, prepared=prep, bf16_output=True
+                )
+            return out
         if extra is None:
             return self.feat_extract(lqs)
         return self.feat_extract.body(self.feat_extract.conv_in(lqs), input_delta=extra)
@@ -490,6 +533,7 @@ class RVRT(nn.Module):
             and flows.device.type == "cpu"
             and not torch.is_grad_enabled()
         )
+        cuda_per_clip = planes is None and _batched_inputs and _bf16_cuda_infer(feats[last][0])
         if planes is not None:
 
             def clips(i):
@@ -500,7 +544,7 @@ class RVRT(nn.Module):
             feat_prop = None
         else:
             sample = feats[last][0]
-            feat_prop = None if stream else torch.zeros_like(sample)
+            feat_prop = None if (stream or cuda_per_clip) else torch.zeros_like(sample)
         backbone = self.backbone[name]
         fixed = None
         prepared = None
@@ -514,7 +558,8 @@ class RVRT(nn.Module):
             if planes is not None:
                 conv = backbone.conv
                 c = len(keys) * sample.shape[-1]
-                fixed = _plane_conv(
+                plane_conv = _get_plane_conv()
+                fixed = plane_conv(
                     planes[: len(keys)],
                     conv.weight[:, :c],
                     conv.bias,
@@ -524,7 +569,9 @@ class RVRT(nn.Module):
                 fixed = fixed.unflatten(0, (-1, n_clips, clip))
             else:
                 channels = sum(feats[k][0].shape[-1] for k in keys)
-                per_clip = _per_clip_inputs and sample.device.type == "cpu" and not torch.is_grad_enabled()
+                per_clip = cuda_per_clip or (
+                    _per_clip_inputs and sample.device.type == "cpu" and not torch.is_grad_enabled()
+                )
                 if not per_clip:
                     other = [frames(torch.stack(feats[k], 1).flatten(0, 1)) for k in keys]
                     fixed = backbone.conv_in(other, 0, channels).unflatten(0, (-1, n_clips))
@@ -576,7 +623,23 @@ class RVRT(nn.Module):
                     feat_prop = align(feat_q, feat_k, feat_prop, None, [flow_n1, flow_n2], False)
             if per_clip:
                 parts = [feats[k][idx] for k in keys]
-                if stream:
+                if cuda_per_clip:
+                    x = frames(backbone.conv_in(parts, 0, channels))
+                    if feat_prop is None:
+                        feat_prop = backbone.body(x, prepared=prepared, bf16_output=not keep)
+                    else:
+                        c_prop = feat_prop.shape[-1]
+                        rec = backbone.conv_in(
+                            feat_prop, backbone.conv.in_channels - c_prop, c_prop, bias=False
+                        )
+                        feat_prop = backbone.body(
+                            x,
+                            input_delta=rec,
+                            post=feat_prop,
+                            prepared=prepared,
+                            bf16_output=not keep,
+                        )
+                elif stream:
                     from obssplat.cpu import ops
 
                     # Select the traversal order while reading the convolution's
@@ -584,22 +647,29 @@ class RVRT(nn.Module):
                     x = ops.rvrt_clip_conv(
                         parts, len(parts), backbone.wino_conv_in[0, channels], backbone.conv.bias, backward
                     )
+                    if feat_prop is not None:
+                        c_prop = feat_prop.shape[-1]
+                        x = backbone.conv_in(
+                            feat_prop, backbone.conv.in_channels - c_prop, c_prop, bias=False, residual=x
+                        )
+                    feat_prop = backbone.body(x, residual=feat_prop)
                 else:
                     x = frames(backbone.conv_in(parts, 0, channels))
-                # At the first step both the bias-free recurrent convolution
-                # and the outer residual of the zero initial state are zero.
-                if feat_prop is not None:
-                    c_prop = feat_prop.shape[-1]
-                    x = backbone.conv_in(
-                        feat_prop, backbone.conv.in_channels - c_prop, c_prop, bias=False, residual=x
-                    )
-                feat_prop = backbone.body(x, residual=feat_prop)
+                    # At the first step both the bias-free recurrent convolution
+                    # and the outer residual of the zero initial state are zero.
+                    if feat_prop is not None:
+                        c_prop = feat_prop.shape[-1]
+                        x = backbone.conv_in(
+                            feat_prop, backbone.conv.in_channels - c_prop, c_prop, bias=False, residual=x
+                        )
+                    feat_prop = backbone.body(x, residual=feat_prop)
             elif feat_prop is None:
                 feat_prop = backbone.body(fixed[:, idx], prepared=prepared, bf16_output=not keep)
             elif fixed is not None:
                 c_prop = feat_prop.shape[-1]
                 if planes is not None and feat_prop.dtype == torch.bfloat16 and feat_prop.is_contiguous():
-                    rec = _plane_conv(
+                    plane_conv = _get_plane_conv()
+                    rec = plane_conv(
                         feat_prop.flatten(0, 1).unsqueeze(0),
                         recurrent_weight,
                         None,
@@ -719,13 +789,15 @@ class RVRT(nn.Module):
                 planes = planes[:, first:stop]
                 t = stop - first
             conv = self.reconstruction.conv
-            inputs = _plane_conv(planes, conv.weight, conv.bias, self.cfg.clip, _REVERSED_PLANES)
+            plane_conv = _get_plane_conv()
+            inputs = plane_conv(planes, conv.weight, conv.bias, self.cfg.clip, _REVERSED_PLANES)
             hr = self.reconstruction.body(inputs.unflatten(0, (b, t)), bf16_output=True)
             if intermediates:
                 stacked = {k: torch.cat(v, 1) for k, v in feats.items()}
             head = self.conv_before_upsampler
             if (
-                torch.cuda.get_device_capability(hr.device) in ((8, 0), (8, 6), (8, 9))
+                triton_enabled()
+                and torch.cuda.get_device_capability(hr.device) in ((8, 0), (8, 6), (8, 9))
                 and hr.dtype == torch.bfloat16
                 and hr.is_contiguous()
                 and head.weight.shape == (64, 128, 1, 1)
@@ -741,6 +813,22 @@ class RVRT(nn.Module):
             return (out, stacked) if intermediates else out
         f0, f1 = (0, t) if frames is None else frames
         n = f1 - f0
+        if planes is None and frames is None and not intermediates and _bf16_cuda_infer(shallow):
+            # Per-clip reconstruction on CUDA when the Gluon plane bank is unavailable:
+            # avoids concatenating all 5 branches across the full window (>25 GiB on 480x480 tiles).
+            clip = self.cfg.clip
+            n_clips = t // clip
+            prepared_rec = self.reconstruction.prepare_windows((clip, h, w))
+            out = shallow.new_empty((b, t, h, w, self.cfg.out_channels), dtype=torch.bfloat16)
+            conv = self.conv_before_upsampler
+            for i in range(n_clips):
+                parts = [v[i] for v in feats.values()]
+                inp = self.reconstruction.conv_in(parts)
+                hr = self.reconstruction.body(inp, prepared=prepared_rec, bf16_output=True)
+                y = F.leaky_relu(conv(hr.reshape(b * clip, h, w, -1).permute(0, 3, 1, 2)), 0.1)
+                out[:, i * clip : (i + 1) * clip] = y.permute(0, 2, 3, 1).reshape(b, clip, h, w, -1)
+            del feats
+            return out
         if (
             self.x86_clip_inputs
             and flows_backward.device.type == "cpu"

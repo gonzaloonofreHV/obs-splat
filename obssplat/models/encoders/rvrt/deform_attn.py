@@ -84,10 +84,13 @@ def deform_attn(
     clip: int = 2,
 ) -> torch.Tensor:
     """Guided deformable attention ``[N, 1, C, H, W]`` in FP32 (see the module docstring)."""
+    from obssplat.utils.triton_compat import triton_enabled
+
     _check(q, kv, offset, kernel, heads, groups, clip)
     with torch.autocast(q.device.type, enabled=False):
         if (
             q.is_cuda
+            and triton_enabled()
             and deform_attn_triton is not None
             and deform_attn_triton.supported(q.shape[2], heads, groups)
         ):
@@ -112,6 +115,83 @@ def deform_attn(
         return deform_attn_reference(q, kv, offset, kernel, heads, groups, clip)
 
 
+def _deform_attn_reference_chunked(
+    q: torch.Tensor,
+    kv: torch.Tensor,
+    offset: torch.Tensor,
+    kernel: tuple[int, int],
+    heads: int,
+    groups: int,
+    clip: int,
+) -> torch.Tensor:
+    """Memory-bounded no-grad CUDA path for :func:`deform_attn_reference`.
+
+    Avoids materializing ``[N*clip*G, taps*H, W, per_group]`` (which spikes to >10 GiB on
+    large tiles) by streaming per query frame, clip frame, tap, and spatial row strips with
+    exact online softmax in FP32.
+    """
+    n, _, channels, height, width = q.shape
+    k_h, k_w = kernel
+    taps = k_h * k_w
+    dtype, device = q.dtype, q.device
+    dim = channels // heads
+    per_group = 2 * channels // groups
+    scale = dim**-0.5
+
+    # Target <= 64 MiB per sampled strip across all groups.
+    max_strip_pixels = max(width, (64 << 20) // max(2 * channels * q.element_size(), 1))
+    row_chunk = max(8, min(height, max_strip_pixels // max(width, 1)))
+
+    ki, kj = torch.meshgrid(
+        torch.arange(k_h, dtype=dtype, device=device),
+        torch.arange(k_w, dtype=dtype, device=device),
+        indexing="ij",
+    )
+    tap_dy = (ki.reshape(-1) - k_h // 2).tolist()
+    tap_dx = (kj.reshape(-1) - k_w // 2).tolist()
+    xs = torch.arange(width, dtype=dtype, device=device)
+    inv_w = 2.0 / max(width - 1, 1)
+    inv_h = 2.0 / max(height - 1, 1)
+
+    off = offset.view(n, clip, groups, taps, 2, height, width)
+    out = q.new_empty((n, 1, channels, height, width))
+    neg_inf = float("-inf")
+
+    for b_idx in range(n):
+        batch_id = b_idx // clip
+        q_b = q[b_idx, 0].view(heads, dim, height, width)
+        for y0 in range(0, height, row_chunk):
+            y1 = min(height, y0 + row_chunk)
+            rows = y1 - y0
+            ys = torch.arange(y0, y1, dtype=dtype, device=device)
+            q_strip = q_b[:, :, y0:y1, :] * scale  # [heads, dim, rows, width]
+            m = torch.full((heads, rows, width), neg_inf, dtype=dtype, device=device)
+            denom = torch.zeros((heads, rows, width), dtype=dtype, device=device)
+            acc = torch.zeros((heads, dim, rows, width), dtype=dtype, device=device)
+
+            for c_idx in range(clip):
+                src_frame = (c_idx + b_idx) % clip
+                data = kv[batch_id, src_frame].reshape(groups, per_group, height, width)
+                off_bc = off[b_idx, c_idx]  # [G, taps, 2, H, W]
+                for t_idx in range(taps):
+                    pos_y = ys[:, None] + (tap_dy[t_idx] + off_bc[:, t_idx, 0, y0:y1, :])
+                    pos_x = xs[None, :] + (tap_dx[t_idx] + off_bc[:, t_idx, 1, y0:y1, :])
+                    grid = torch.stack((pos_x * inv_w - 1.0, pos_y * inv_h - 1.0), dim=-1)
+                    sampled = F.grid_sample(
+                        data, grid, mode="bilinear", padding_mode="zeros", align_corners=True
+                    )
+                    keys, vals = sampled.view(2, heads, dim, rows, width).unbind(0)
+                    logit = (q_strip * keys).sum(1)  # [heads, rows, width]
+                    new_m = torch.maximum(m, logit)
+                    alpha = torch.exp(m - new_m)
+                    beta = torch.exp(logit - new_m)
+                    denom = denom * alpha + beta
+                    acc = acc * alpha.unsqueeze(1) + vals * beta.unsqueeze(1)
+                    m = new_m
+            out[b_idx, 0, :, y0:y1, :] = (acc / denom.unsqueeze(1)).reshape(channels, rows, width)
+    return out
+
+
 def deform_attn_reference(
     q: torch.Tensor,
     kv: torch.Tensor,
@@ -124,6 +204,8 @@ def deform_attn_reference(
     """Pure PyTorch version of :func:`deform_attn` (test oracle, CPU fallback), in the input dtype."""
     _check(q, kv, offset, kernel, heads, groups, clip)
     n, _, channels, height, width = q.shape
+    if not torch.is_grad_enabled() and q.is_cuda and n * height * width > 8192:
+        return _deform_attn_reference_chunked(q, kv, offset, kernel, heads, groups, clip)
     k_h, k_w = kernel
     taps = k_h * k_w
     dtype, device = q.dtype, q.device

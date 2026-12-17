@@ -396,16 +396,32 @@ class ClipModel(nn.Module):
         """
         if self.pad_render_chunks or self.render_byte_budget is None:
             return self.render_chunk
-        # Budget for both the core renderer (~0.5 KiB per core-grid pixel)
+        from obssplat.models.splat import ops as splat_ops
+        from obssplat.utils.triton_compat import triton_enabled
+
+        dev = next(self.parameters(), None)
+        is_cuda = dev is not None and dev.device.type == "cuda"
+        # Budget for both the core renderer (~0.5 KiB per core-grid pixel with fused Triton;
+        # ~4 KiB per core-grid pixel when falling back to PyTorch reference splat + SetFusion)
         # and the output-grid working set of the selected scale head.
-        per_token = CORE_SCALE**2 * 512
+        ref_splat = is_cuda and (splat_ops.get_impl() == "reference" or not triton_enabled())
+        core_bytes = 4096 if ref_splat else 512
+        per_token = CORE_SCALE**2 * core_bytes
         if self.renders_scale(scale):
-            per_token = max(per_token, scale**2 * self.scale_head_bytes_per_pixel)
+            scale_bytes = 2048 if (is_cuda and not triton_enabled()) else self.scale_head_bytes_per_pixel
+            per_token = max(per_token, scale**2 * scale_bytes)
+        budget = self.render_byte_budget
+        if is_cuda and dev is not None:
+            try:
+                free_mem, _ = torch.cuda.mem_get_info(dev.device)
+                budget = min(budget, max(128 << 20, free_mem // 2))
+            except Exception:
+                pass
         pixels = height * width
-        limit = min(self.render_chunk, max(1, self.render_byte_budget // (pixels * per_token)))
+        limit = min(self.render_chunk, max(1, budget // (pixels * per_token)))
         # Only shrink batches when the decoder can keep a whole frame in L2.
         # Otherwise amortize launches as for the learned scale head.
-        if scale <= CORE_SCALE and pixels <= self.core_cache_tokens:
+        if scale <= CORE_SCALE and not ref_splat and pixels <= self.core_cache_tokens:
             limit = min(limit, self.core_cache_tokens // pixels)
         # Balance the tail without adding any batches or materializing duplicate targets.
         batches = max(1, (count + limit - 1) // limit)

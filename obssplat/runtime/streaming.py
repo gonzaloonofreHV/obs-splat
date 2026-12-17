@@ -19,12 +19,11 @@ from obssplat.api import (
     HALO,
     OVERLAP,
     SCALES,
-    TILE,
     _output_frames,
     _pipelined_frames,
 )
 from obssplat.models.clip_model import CORE_SCALE, ClipModel, WindowShare, _pipeline_tail
-from obssplat.runtime.tiled import blend_weights, tile_boxes
+from obssplat.runtime.tiled import _tile_group_plan, blend_weights, resolve_tile_plan, tile_boxes
 
 # Cheap downsampled frame size for scene-cut luma difference (matches prepare.py)
 _CUT_PROBE_H = 64
@@ -206,11 +205,22 @@ def _render_window_untiled(
 class _TilePlan:
     """Precomputed spatial tile boxes, blend weights, normalization map, and encoded contexts."""
 
-    def __init__(self, h: int, w: int, scale: int, tile: int, overlap: int, halo: int, device: torch.device):
+    def __init__(
+        self,
+        h: int,
+        w: int,
+        scale: int,
+        tile: int,
+        overlap: int,
+        halo: int,
+        device: torch.device,
+        max_group_bytes: int = 8 << 30,
+    ):
         self.h, self.w, self.s = h, w, scale
+        self.group, self.stitch_dev = _tile_group_plan(h, w, scale, device, max_group_bytes)
         boxes = tile_boxes(h, w, tile, overlap)
-        weights = [blend_weights(b, h, w, scale, overlap, device) for b in boxes]
-        norm = torch.zeros(h * scale, w * scale, device=device)
+        weights = [blend_weights(b, h, w, scale, overlap, self.stitch_dev) for b in boxes]
+        norm = torch.zeros(h * scale, w * scale, device=self.stitch_dev)
         for (y0, x0, y1, x1), wt in zip(boxes, weights, strict=True):
             norm[y0 * scale : y1 * scale, x0 * scale : x1 * scale] += wt
         if not bool((norm > 0).all()):
@@ -233,9 +243,9 @@ def _render_window_tiled(
     space_scale: int,
     time_scale: int,
     plan: _TilePlan,
-    max_group_bytes: int = 8 << 30,
 ) -> Iterator[torch.Tensor]:
     dev = win_frames.device
+    stitch_dev = plan.stitch_dev
     s, h, w = plan.s, plan.h, plan.w
     end_n = own1 * time_scale if total_out is None else min(own1 * time_scale, total_out)
     n = torch.arange(own0 * time_scale, end_n, device=dev)
@@ -243,13 +253,13 @@ def _render_window_tiled(
         return
     interval = n // time_scale - w0
     tau = (n % time_scale).float() / time_scale
-    group = max(1, int(max_group_bytes // (3 * h * s * w * s * 4)))
+    group = plan.group
     exp_in = None if win_exp is None else win_exp.unsqueeze(0)
 
     with model.autocast(dev):
         for g0 in range(0, len(tau), group):
             iv, ta = interval[g0 : g0 + group], tau[g0 : g0 + group]
-            out = torch.zeros(len(ta), 3, h * s, w * s, device=dev)
+            out = torch.zeros(len(ta), 3, h * s, w * s, device=stitch_dev)
             for (cy0, cx0, cy1, cx1), members in plan.contexts.items():
                 patch = win_frames[:, :, cy0:cy1, cx0:cx1].unsqueeze(0)
                 if hasattr(model, "stream_encode"):
@@ -278,8 +288,10 @@ def _render_window_tiled(
                             )
                     for (y0, x0, y1, x1), wt in members:
                         oy, ox = (y0 - cy0) * s, (x0 - cx0) * s
-                        crop = o[:, :, oy : oy + (y1 - y0) * s, ox : ox + (x1 - x0) * s]
-                        out[c0:c1, :, y0 * s : y1 * s, x0 * s : x1 * s] += crop.float() * wt
+                        crop = o[:, :, oy : oy + (y1 - y0) * s, ox : ox + (x1 - x0) * s].float()
+                        if stitch_dev != crop.device:
+                            crop = crop.to(stitch_dev)
+                        out[c0:c1, :, y0 * s : y1 * s, x0 * s : x1 * s] += crop * wt
                 del state
             yield out / plan.norm
 
@@ -316,20 +328,22 @@ def _upscale_single_shot_stream(
     *,
     exposure: float | np.ndarray | torch.Tensor | None = None,
     roi: tuple[int, int, int, int] | None = None,
-    tile: int = TILE,
+    tile: int | str = "auto",
     overlap: int = OVERLAP,
     halo: int = HALO,
     exposure_offset: int = 0,
 ) -> Iterator[np.ndarray]:
     """Constant-memory streaming upscale for one contiguous shot (bit-exact with ``obssplat.upscale``)."""
+    from obssplat.utils.triton_compat import triton_enabled
+
     device = next(model.parameters()).device
     win = model.encode_window
     left, right = model.halo()
     owned = model.owned_frames() if win is not None else None
-    use_pipeline = device.type == "cuda" and torch.cuda.get_device_capability(device) in (
-        (8, 0),
-        (8, 6),
-        (12, 0),
+    use_pipeline = (
+        device.type == "cuda"
+        and triton_enabled()
+        and torch.cuda.get_device_capability(device) in ((8, 0), (8, 6), (12, 0))
     )
 
     ring: deque[np.ndarray] = deque()
@@ -361,9 +375,12 @@ def _upscale_single_shot_stream(
                 eff_h, eff_w = cy1 - cy0, cx1 - cx0
             else:
                 eff_h, eff_w = orig_h, orig_w
-            use_tiled = max(eff_h, eff_w) > tile
+            eff_tile, eff_overlap = resolve_tile_plan(
+                tile, eff_h, eff_w, scale, device, overlap=overlap, halo=halo, encode_window=win
+            )
+            use_tiled = max(eff_h, eff_w) > eff_tile
             if use_tiled:
-                tile_plan = _TilePlan(eff_h, eff_w, scale, tile, overlap, halo, device)
+                tile_plan = _TilePlan(eff_h, eff_w, scale, eff_tile, eff_overlap, halo, device)
         elif fr.shape[:2] != (orig_h, orig_w):
             raise ValueError(f"frame shape {fr.shape[:2]} != expected {(orig_h, orig_w)}")
         if roi_crop is not None:
@@ -498,7 +515,7 @@ def upscale_stream(
     *,
     exposure: float | np.ndarray | torch.Tensor | None = None,
     roi: tuple[int, int, int, int] | None = None,
-    tile: int = TILE,
+    tile: int | str = "auto",
     overlap: int = OVERLAP,
     halo: int = HALO,
     scene_cut: bool | str = "auto",

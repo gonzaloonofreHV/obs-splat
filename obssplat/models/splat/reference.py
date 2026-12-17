@@ -56,6 +56,7 @@ def bilinear_scatter(
     fx, fy = x - x0, y - y0
     x0, y0 = x0.long(), y0.long()
     out = values.new_zeros(batch, height * width, channels)
+    inplace = not torch.is_grad_enabled()
     for dy, wy in ((0, 1 - fy), (1, fy)):
         for dx, wx in ((0, 1 - fx), (1, fx)):
             xi, yi = x0 + dx, y0 + dy
@@ -66,7 +67,11 @@ def bilinear_scatter(
                 .expand(-1, -1, channels)
             )
             contrib = values * (wx * wy * valid).unsqueeze(-1)
-            out = out.scatter_add(1, index, contrib)
+            if inplace:
+                out.scatter_add_(1, index, contrib)
+            else:
+                out = out.scatter_add(1, index, contrib)
+            del index, contrib
     return out.transpose(1, 2).reshape(batch, channels, height, width)
 
 

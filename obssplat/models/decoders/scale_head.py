@@ -51,9 +51,12 @@ class ScaleHead(nn.Module):
             up = ops.upsample_bicubic(core.float(), out_h, out_w)  # one native pass per direction (FP32)
         else:
             up = F.interpolate(core.float(), size=size, mode="bicubic", align_corners=False)
+        from obssplat.utils.triton_compat import gluon_supported, triton_enabled
+
         fast = (
             not torch.is_grad_enabled()
             and features.is_cuda
+            and triton_enabled()
             and features.dtype == core.dtype == torch.float32
             and not torch.is_autocast_enabled("cuda")
             and self.proj.out_channels == 64
@@ -75,6 +78,7 @@ class ScaleHead(nn.Module):
             if (
                 size == (8 * h, 8 * w)
                 and max(h, w) <= 8192
+                and gluon_supported()
                 and torch.cuda.get_device_capability(f.device) in ((8, 0), (8, 6), (8, 9), (9, 0), (12, 0))
             ):
                 try:
@@ -108,6 +112,30 @@ class ScaleHead(nn.Module):
                 f, iy.long(), ix.long(), dy, dx, h / out_h, self.pos.weight, self.pos.bias,
                 lin1.weight, lin1.bias, lin2.weight, lin2.bias, up,
             )  # fmt: skip
+        if not torch.is_grad_enabled() and features.is_cuda and features.shape[0] * out_h * out_w > 131072:
+            # Row-chunked Pure PyTorch CUDA evaluation: keeps [N, 64, sH, sW] MLP scratch under ~64 MiB
+            # instead of spiking to multiple GiB on x6/x8 outputs without Triton.
+            f = self.proj(features)  # [N, hidden, H, W]
+            n = features.shape[0]
+            hidden_dim = f.shape[1]
+            iy_l, ix_l = iy.long(), ix.long()
+            out = up.clone()
+            max_strip_px = max(out_w, (64 << 20) // max(hidden_dim * 4 * 2, 1))
+            row_chunk = max(16, min(out_h, max_strip_px // max(out_w, 1)))
+            cell_val = h / out_h
+            for b_idx in range(n):
+                fb = f[b_idx : b_idx + 1]
+                for y0 in range(0, out_h, row_chunk):
+                    y1 = min(out_h, y0 + row_chunk)
+                    rows = y1 - y0
+                    cell = torch.full((rows, out_w), cell_val, device=core.device, dtype=torch.float32)
+                    rel = torch.stack(
+                        [dx[None, :].expand(rows, -1), dy[y0:y1, None].expand(-1, out_w), cell], dim=-1
+                    )
+                    fs = fb[:, :, iy_l[y0:y1]][:, :, :, ix_l]
+                    hid = fs.permute(0, 2, 3, 1) + self.pos(rel.to(fb.dtype))
+                    out[b_idx : b_idx + 1, :, y0:y1, :] += self.mlp(hid).permute(0, 3, 1, 2).float()
+            return out
         cell = torch.full((out_h, out_w), h / out_h, device=core.device)
         rel = torch.stack([dx[None, :].expand(out_h, -1), dy[:, None].expand(-1, out_w), cell], dim=-1)
         f = self.proj(features)  # [N, hidden, H, W]
