@@ -80,13 +80,13 @@ def _pair(
     mask = sp < H * W
     src = (batch * 2 + r // M) * H * W + sp
     k = tl.arange(0, BK)
-    CT: tl.constexpr = triton.cdiv(IC, 8) * 8
+    CT: tl.constexpr = tl.cdiv(IC, 8) * 8
     acc = tl.full((2 * M, 64), 0, tl.float32)
-    for j in tl.static_range(triton.cdiv(IC, BK)):
+    for j in tl.static_range(tl.cdiv(IC, BK)):
         u = j * BK + k
         x = tl.load(E + src[:, None] * CT + u[None, :], mask[:, None] & (u < CT)[None, :], 0.0)
         # The weight packer pads to 64 columns regardless of the reduction tile.
-        w = tl.load(W0 + ch[:, None] * triton.cdiv(IC, 64) * 64 + u[None, :])
+        w = tl.load(W0 + ch[:, None] * tl.cdiv(IC, 64) * 64 + u[None, :])
         acc = tl.dot(x, tl.trans(w), acc)
     # CUDA convolutions round their output before the separate BF16 bias add.
     v = (
@@ -357,7 +357,8 @@ def _band_rows(h, w, c, device=None):
     halo = 2 * RADIUS
     grid_row = 2 * (8 * w + halo) * (c + 1) * 4
     token_row = 2 * w * (((c + 1) * 16 + 8) * 2 + 48 * 4)
-    budget = props.L2_cache_size * 5 // 6 - halo * grid_row
+    l2_size = getattr(props, "L2_cache_size", 0) or (4 << 20)
+    budget = l2_size * 5 // 6 - halo * grid_row
     # The register-bound projection fits two 32-pixel CTAs per SM. Avoid
     # a short second wave, then balance the last band without extra launches.
     wave = 2 * props.multi_processor_count * 32
@@ -449,7 +450,7 @@ def splat_pair(
                     num_warps=scatter_warps,
                 )
                 kernels._blur_quads[(triton.cdiv(w, 8), high, 2)](
-                    acc, horizontal, taps, high, w, c + 1, 8, num_warps=1
+                    acc, horizontal, taps, high, w, c + 1, cp, 8, num_warps=1
                 )
                 _blur_tokens[(triton.cdiv(w, 4), rows, 2)](
                     horizontal,
@@ -466,7 +467,7 @@ def splat_pair(
                     cp,
                     4,
                     True,
-                    GATHER=ada,
+                    GATHER=ada and hasattr(tl, "gather"),
                     RESET=acc if ada and (i + 1 < bn // 2 or y + rows < h) else None,
                     num_warps=4 if ada else 2,
                 )

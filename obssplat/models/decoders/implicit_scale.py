@@ -34,7 +34,10 @@ def _hidden(
     W: tl.constexpr,
     OH: tl.constexpr,
     OW: tl.constexpr,
-    S: tl.constexpr,
+    S0: tl.constexpr,
+    S1: tl.constexpr,
+    S2: tl.constexpr,
+    S3: tl.constexpr,
     M: tl.constexpr,
 ):
     row = tl.program_id(0) * M + tl.arange(0, M)
@@ -51,9 +54,7 @@ def _hidden(
     dy = yy - iy
     pos = tl.fma(dy[:, None], tl.load(PW + 3 * d + 1)[None, :], dx[:, None] * tl.load(PW + 3 * d)[None, :])
     pos = tl.fma(tl.load(PW + 3 * d + 2)[None, :], H / OH, pos) + tl.load(PB + d)[None, :]
-    f = tl.load(
-        F + (b * S[0] + iy * S[2] + ix * S[3])[:, None] + d[None, :] * S[1], (row < ROWS)[:, None], 0.0
-    )
+    f = tl.load(F + (b * S0 + iy * S2 + ix * S3)[:, None] + d[None, :] * S1, (row < ROWS)[:, None], 0.0)
     tl.store(
         Y + row[:, None] * 64 + d[None, :],
         tl.maximum(f + pos, 0.0, tl.PropagateNan.ALL),
@@ -63,7 +64,21 @@ def _hidden(
 
 @triton.jit
 def _rgb(
-    X, B1, W2, B2, BASE, OUT, START, ROWS, H: tl.constexpr, W: tl.constexpr, BS: tl.constexpr, M: tl.constexpr
+    X,
+    B1,
+    W2,
+    B2,
+    BASE,
+    OUT,
+    START,
+    ROWS,
+    H: tl.constexpr,
+    W: tl.constexpr,
+    BS0: tl.constexpr,
+    BS1: tl.constexpr,
+    BS2: tl.constexpr,
+    BS3: tl.constexpr,
+    M: tl.constexpr,
 ):
     r = tl.program_id(0) * M + tl.arange(0, M)
     d = tl.arange(0, 64)
@@ -75,7 +90,7 @@ def _rgb(
     x = i % W
     for c in tl.static_range(3):
         delta = tl.sum(v * tl.load(W2 + c * 64 + d)[None, :], axis=1) + tl.load(B2 + c)
-        base = tl.load(BASE + b * BS[0] + c * BS[1] + y * BS[2] + x * BS[3], r < ROWS, 0.0)
+        base = tl.load(BASE + b * BS0 + c * BS1 + y * BS2 + x * BS3, r < ROWS, 0.0)
         tl.store(OUT + ((b * 3 + c) * H + y) * W + x, delta + base, r < ROWS)
 
 
@@ -117,10 +132,15 @@ def implicit_scale(
     block = min(1 << 20, total)
     out = f.new_empty((n, 3, oh, ow))
     with torch.cuda.device(f.device), torch.autocast("cuda", enabled=False):
-        if torch.cuda.get_device_capability(f.device) in ((8, 0), (8, 6), (8, 9), (9, 0), (12, 0)):
+        from obssplat.utils.triton_compat import gluon_supported
+
+        if (
+            torch.cuda.get_device_capability(f.device) in ((8, 0), (8, 6), (8, 9), (9, 0), (12, 0))
+            and gluon_supported()
+        ):
             try:
                 from obssplat.models.decoders.scale_tile import eval_tiled
-            except ImportError:
+            except (ImportError, AttributeError):
                 pass
             else:
                 return eval_tiled(f, base, ys, xs, pw, pb, w1, b1, w2, b2, out)
@@ -129,11 +149,11 @@ def implicit_scale(
         for start in range(0, total, block):
             rows = min(block, total - start)
             _hidden[(triton.cdiv(rows, 32),)](
-                f, ys, xs, pw, pb, a, start, rows, h, w, oh, ow, f.stride(), 32, enable_fp_fusion=False
+                f, ys, xs, pw, pb, a, start, rows, h, w, oh, ow, *f.stride(), 32, enable_fp_fusion=False
             )
             torch.mm(a[:rows], w1.T, out=mid[:rows])
             _rgb[(triton.cdiv(rows, 32),)](
-                mid, b1, w2, b2, base, out, start, rows, oh, ow, base.stride(), 32, enable_fp_fusion=False
+                mid, b1, w2, b2, base, out, start, rows, oh, ow, *base.stride(), 32, enable_fp_fusion=False
             )
     return out
 

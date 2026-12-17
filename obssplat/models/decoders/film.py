@@ -7,11 +7,30 @@ import torch
 import triton
 import triton.language as tl
 
-try:
-    from obssplat.models.decoders.film_hopper import film_conv as film_conv
-    from obssplat.models.decoders.film_hopper import film_stack as film_stack
-except ImportError:  # Triton versions without Gluon im2col descriptors
-    film_conv = film_stack = None
+from obssplat.utils.triton_compat import gluon_supported
+
+film_conv = film_stack = None
+if gluon_supported():
+    try:
+        from obssplat.models.decoders.film_hopper import film_conv as film_conv
+        from obssplat.models.decoders.film_hopper import film_stack as film_stack
+    except (ImportError, AttributeError):  # Triton versions without Gluon im2col descriptors
+        film_conv = film_stack = None
+
+
+def get_film_ops():
+    """Return ``(film_conv, film_stack)`` when Gluon is enabled and available, else ``(None, None)``."""
+    global film_conv, film_stack
+    if not gluon_supported():
+        return None, None
+    if film_conv is None or film_stack is None:
+        try:
+            from obssplat.models.decoders.film_hopper import film_conv as _fc
+            from obssplat.models.decoders.film_hopper import film_stack as _fs
+        except (ImportError, AttributeError):
+            return None, None
+        film_conv, film_stack = _fc, _fs
+    return film_conv, film_stack
 
 
 def epilogue_reference(

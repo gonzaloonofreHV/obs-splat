@@ -39,8 +39,14 @@ def _implicit(
     W: gl.constexpr,
     OH: gl.constexpr,
     OW: gl.constexpr,
-    FS: gl.constexpr,
-    BS: gl.constexpr,
+    FS0: gl.constexpr,
+    FS1: gl.constexpr,
+    FS2: gl.constexpr,
+    FS3: gl.constexpr,
+    BS0: gl.constexpr,
+    BS1: gl.constexpr,
+    BS2: gl.constexpr,
+    BS3: gl.constexpr,
 ):
     n = gl.program_id(1).to(gl.int64)
     p = gl.program_id(0)
@@ -50,8 +56,8 @@ def _implicit(
     LO: gl.constexpr = BlockedLayout([1, 4], [4, 8], [4, 1], [1, 0])
     r = gl.arange(0, M, layout=gl.constexpr(SliceLayout(1, LO)))
     d = gl.arange(0, K, layout=gl.constexpr(SliceLayout(0, LO)))
-    x = (p % triton.cdiv(OW, 8)) * 8 + r % 8
-    y = (p // triton.cdiv(OW, 8)) * 8 + r // 8
+    x = (p % gl.cdiv(OW, 8)) * 8 + r % 8
+    y = (p // gl.cdiv(OW, 8)) * 8 + r // 8
     valid = (x < OW) & (y < OH)
     xx = gl.load(XS + x, x < OW, 0.0)
     yy = gl.load(YS + y, y < OH, 0.0)
@@ -68,7 +74,7 @@ def _implicit(
             dy[:, None], gl.load(PW + k * 3 + 1)[None, :], dx[:, None] * gl.load(PW + k * 3)[None, :]
         )
         pos = gl.fma(gl.load(PW + k * 3 + 2)[None, :], H / OH, pos) + gl.load(PB + k)[None, :]
-        a = _relu(gl.load(F + (n * FS[0] + idy * FS[2] + idx * FS[3])[:, None] + k[None, :] * FS[1]) + pos)
+        a = _relu(gl.load(F + (n * FS0 + idy * FS2 + idx * FS3)[:, None] + k[None, :] * FS1) + pos)
         wt = gl.load(W1 + (j * K + krow)[:, None] * 64 + oc[None, :])
         aa = gl.convert_layout(a, gl.constexpr(DotOperandLayout(0, L, 0)))
         bb = gl.convert_layout(wt, gl.constexpr(DotOperandLayout(1, L, 0)))
@@ -79,7 +85,7 @@ def _implicit(
         diff = gl.sum(v * gl.load(W2 + c * 64 + oc)[None, :], axis=1) + gl.load(B2 + c)
         gl.store(
             Y + addr + c * OH * OW,
-            gl.load(BASE + n * BS[0] + c * BS[1] + y * BS[2] + x * BS[3], valid, 0.0) + diff,
+            gl.load(BASE + n * BS0 + c * BS1 + y * BS2 + x * BS3, valid, 0.0) + diff,
             valid,
         )
 
@@ -103,8 +109,8 @@ def eval_tiled(f, base, ys, xs, pw, pb, w1, b1, w2, b2, out):
         w,
         oh,
         ow,
-        f.stride(),
-        base.stride(),
+        *f.stride(),
+        *base.stride(),
         num_warps=4,
         enable_fp_fusion=False,
     )

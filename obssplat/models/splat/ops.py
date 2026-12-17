@@ -45,7 +45,16 @@ def splat(
     sigma: float = reference.SIGMA,
     eps: float = 1e-6,
 ) -> tuple[torch.Tensor, torch.Tensor]:
-    if _impl == "triton" and pos.is_cuda and pos.dtype == torch.float32 and weight.dtype == torch.float32:
+    from obssplat.utils.triton_compat import triton_enabled
+
+    if (
+        _impl == "triton"
+        and triton_enabled()
+        and kernels is not None
+        and pos.is_cuda
+        and pos.dtype == torch.float32
+        and weight.dtype == torch.float32
+    ):
         return kernels.splat(payload, pos, weight, hw, sigma, eps)
     if (
         _impl == "native"

@@ -39,8 +39,15 @@ def _project(
     H: tl.constexpr,
     WIDTH: tl.constexpr,
     IC: tl.constexpr,
-    S: tl.constexpr,
-    WS: tl.constexpr,
+    S0: tl.constexpr,
+    S1: tl.constexpr,
+    S2: tl.constexpr,
+    S3: tl.constexpr,
+    S4: tl.constexpr,
+    WS0: tl.constexpr,
+    WS1: tl.constexpr,
+    WS2: tl.constexpr,
+    WS3: tl.constexpr,
     RGB: tl.constexpr,
 ):
     k = tl.arange(0, 32)
@@ -48,13 +55,13 @@ def _project(
     y = (p // WIDTH)[:, None] + (tap // 3 - 1)[None, :]
     x = (p % WIDTH)[:, None] + (tap % 3 - 1)[None, :]
     m = (x >= 0) & (x < WIDTH) & (y >= 0) & (y < H) & (c < IC)[None, :]
-    addr = X + b.to(tl.int64) * S[0] + t * S[1] + c[None, :] * S[2] + y * S[3] + x * S[4]
+    addr = X + b.to(tl.int64) * S0 + t * S1 + c[None, :] * S2 + y * S3 + x * S4
     v = tl.load(addr, m, 0.0).to(tl.float32)
     if RGB:
         v = tl.div_rn(v - tl.load(MEAN + c, c < IC, 0.0)[None, :], tl.load(STD + c, c < IC, 1.0)[None, :])
         v = tl.where(m, v, 0.0)
     kernel = tl.load(
-        W + oc[:, None] * WS[0] + (c * WS[1] + tap // 3 * WS[2] + tap % 3 * WS[3])[None, :],
+        W + oc[:, None] * WS0 + (c * WS1 + tap // 3 * WS2 + tap % 3 * WS3)[None, :],
         (c < IC)[None, :],
         0.0,
     )
@@ -81,18 +88,34 @@ def _shallow(
     WIDTH: tl.constexpr,
     T: tl.constexpr,
     PAD: tl.constexpr,
-    S: tl.constexpr,
-    CS: tl.constexpr,
-    WS: tl.constexpr,
-    CWS: tl.constexpr,
+    S0: tl.constexpr,
+    S1: tl.constexpr,
+    S2: tl.constexpr,
+    S3: tl.constexpr,
+    S4: tl.constexpr,
+    CS0: tl.constexpr,
+    CS1: tl.constexpr,
+    CS2: tl.constexpr,
+    CS3: tl.constexpr,
+    CS4: tl.constexpr,
+    WS0: tl.constexpr,
+    WS1: tl.constexpr,
+    WS2: tl.constexpr,
+    WS3: tl.constexpr,
+    CWS0: tl.constexpr,
+    CWS1: tl.constexpr,
+    CWS2: tl.constexpr,
+    CWS3: tl.constexpr,
     M: tl.constexpr,
 ):
     p = tl.program_id(0) * M + tl.arange(0, M)
     n = tl.program_id(1)
     b, t = n // (T + PAD), tl.minimum(n % (T + PAD), T - 1)
     oc = tl.arange(0, 128)
-    a = _project(F, FW, FB, MEAN, STD, b, t, p, oc, H, WIDTH, 3, S, WS, True)
-    d = _project(C, CW, CB, MEAN, STD, b, t, p, oc, H, WIDTH, 2, CS, CWS, False)
+    a = _project(F, FW, FB, MEAN, STD, b, t, p, oc, H, WIDTH, 3, S0, S1, S2, S3, S4, WS0, WS1, WS2, WS3, True)
+    d = _project(
+        C, CW, CB, MEAN, STD, b, t, p, oc, H, WIDTH, 2, CS0, CS1, CS2, CS3, CS4, CWS0, CWS1, CWS2, CWS3, False
+    )
     tl.store(
         Y + ((n.to(tl.int64) * H * WIDTH + p) * 128)[:, None] + oc[None, :], a + d, (p < H * WIDTH)[:, None]
     )
@@ -151,10 +174,10 @@ def shallow_input(
                 w,
                 t,
                 pad,
-                frames.stride(),
-                cond.stride(),
-                rgb_weight.stride(),
-                cond_weight.stride(),
+                *frames.stride(),
+                *cond.stride(),
+                *rgb_weight.stride(),
+                *cond_weight.stride(),
                 64,
                 enable_fp_fusion=False,
             )

@@ -84,7 +84,7 @@ def _blur_tokens(
             tl.reshape(v, (BW, CP * 4)),
             (x < W)[:, None] & ((k // 4 >= RGB) & (k // 4 < RGB + 3))[None, :],
         )
-        lc = tl.clamp(tl.log(cov), lo, hi, tl.PropagateNan.ALL)
+        lc = tl.minimum(tl.maximum(tl.log(cov), lo, tl.PropagateNan.ALL), hi, tl.PropagateNan.ALL)
         v = tl.where(ch[None, :, None] == C, lc[:, None, :], v).to(tl.bfloat16)
         # In the packed route, each sub-row writes a contiguous channel span.
         offset = sy * (C + 1) * 4 + k if PACKED else k // 4 * 16 + sy * 4 + k % 4

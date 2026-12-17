@@ -75,8 +75,11 @@ def _hopper_conv3x3(y: torch.Tensor, weight: torch.Tensor, bias: torch.Tensor, o
     It reduces taps in the same row-major order and over the same 64-channel K slabs as
     ``_conv_act_kernel``, then applies the identical BF16-rounded bias and leaky ReLU.
     """
+    from obssplat.utils.triton_compat import gluon_supported
+
     if not (
         y.is_cuda
+        and gluon_supported()
         and y.dtype == torch.bfloat16
         and y.is_contiguous()
         and y.data_ptr() % 16 == 0
@@ -88,7 +91,7 @@ def _hopper_conv3x3(y: torch.Tensor, weight: torch.Tensor, bias: torch.Tensor, o
         from triton.experimental.gluon.nvidia.hopper import TensorDescriptor, TensorDescriptorIm2Col
 
         from obssplat.models.motion.head_hopper import _conv
-    except ImportError:  # Triton versions without Gluon im2col descriptors
+    except (ImportError, AttributeError):  # Triton versions without Gluon im2col descriptors
         return False
     n, h, w, c = y.shape
     packed = weight.permute(0, 2, 3, 1).to(torch.bfloat16).reshape(64, 9 * c).contiguous()
@@ -121,11 +124,13 @@ def _offset_features(
     # Keep the paired IART producer's sector-aligned rows through the 1x1.
     pitched = (ada or sm120) and x.stride() == (h * w * 400, w * 400, 400, 1)
     y = x if pitched else x.contiguous()
+    from obssplat.utils.triton_compat import gluon_supported
+
     direct = None
-    if sm120 or ada:
+    if (sm120 or ada) and gluon_supported():
         try:
             from obssplat.models.motion.head_sm120 import _launch as direct
-        except ImportError:  # Triton versions without Gluon im2col descriptors
+        except (ImportError, AttributeError):  # Triton versions without Gluon im2col descriptors
             pass
     with torch.cuda.device(x.device):
         for i, (weight, bias) in enumerate(zip(weights, biases, strict=True)):

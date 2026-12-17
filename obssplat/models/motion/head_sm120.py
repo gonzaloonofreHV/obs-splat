@@ -70,7 +70,10 @@ def _conv(
     WM: gl.constexpr,
     WN: gl.constexpr,
     PAYLOAD,
-    RS: gl.constexpr,
+    RS0: gl.constexpr,
+    RS1: gl.constexpr,
+    RS2: gl.constexpr,
+    RS3: gl.constexpr,
     PITCH: gl.constexpr = 0,
     WIDE: gl.constexpr = False,
 ):
@@ -155,7 +158,7 @@ def _conv(
             gl.store(Y + ((start + row) * 19)[:, None] + ch[None, :], val, (row < H * WIDTH)[:, None])
             i = p + gl.arange(0, M, layout=gl.constexpr(BlockedLayout([1], [32], [4], [0])))
             for channel in gl.static_range(3):
-                offset = n.to(gl.int64) * RS[0] + channel * RS[1] + i // WIDTH * RS[2] + i % WIDTH * RS[3]
+                offset = n.to(gl.int64) * RS0 + channel * RS1 + i // WIDTH * RS2 + i % WIDTH * RS3
                 rgb = gl.load(RGB + offset, i < H * WIDTH, 0.0)
                 gl.store(Y + (start + i) * 19 + 16 + channel, rgb, i < H * WIDTH)
 
@@ -200,6 +203,7 @@ def _launch(
             pixel_box_upper_corner=[-1, -1],
         )
         rhs = TensorDescriptor.from_tensor(packed, [64, k], layout)
+    rs = payload[2].stride() if payload is not None else (0, 0, 0, 0)
     _conv[(triton.cdiv(h * w, m), n)](
         lhs,
         rhs,
@@ -215,7 +219,7 @@ def _launch(
         wm,
         wn,
         payload,
-        payload[2].stride() if payload is not None else (),
+        *rs,
         image.stride(2) if ada else 0,
         ada and h * w * image.stride(2) > (1 << 31),
         num_warps=wm * wn,

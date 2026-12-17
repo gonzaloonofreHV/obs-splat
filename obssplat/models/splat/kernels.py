@@ -169,13 +169,14 @@ def _read_quads(ptr, mask, BW: tl.constexpr, CP: tl.constexpr):
 
 
 @triton.jit
-def _blur_quads(A, OUT, T, H: tl.constexpr, W: tl.constexpr, C: tl.constexpr, BW: tl.constexpr):
+def _blur_quads(
+    A, OUT, T, H: tl.constexpr, W: tl.constexpr, C: tl.constexpr, CP: tl.constexpr, BW: tl.constexpr
+):
     # Four adjacent output columns have ten distinct input columns. Transpose
     # three short pixel runs in registers rather than striding scatter atomics.
     batch = tl.program_id(2).to(tl.int64)
     row = batch * H + tl.program_id(1)
     x = tl.program_id(0) * BW + tl.arange(0, BW)
-    CP: tl.constexpr = triton.next_power_of_2(C)
     k = tl.arange(0, CP * 4)
     mask = (x < W)[:, None] & (k % CP < C)[None, :]
     ptr = A + ((row * (4 * W + 6) + x * 4) * C)[:, None] + (k // CP * C + k % CP)[None, :]
@@ -546,7 +547,9 @@ def _scatter_horizontal(payload, pos, weight, height, width, sigma, subpixels=Fa
     taps = _taps(sigma, dev)
     t = torch.empty(b, hp, width, c + 1, device=dev, dtype=torch.float32)
     if subpixels:
-        _blur_quads[(triton.cdiv(width // 4, 8), hp, b)](acc, t, taps, hp, width // 4, c + 1, 8, num_warps=1)
+        _blur_quads[(triton.cdiv(width // 4, 8), hp, b)](
+            acc, t, taps, hp, width // 4, c + 1, cp, 8, num_warps=1
+        )
         return t, taps
     hpix, hwarps = (min(pixels, BLUR_H_PIXELS), BLUR_H_WARPS) if cp <= 32 else (pixels, 4)
     _blur_h[(b, hp, triton.cdiv(width, hpix))](

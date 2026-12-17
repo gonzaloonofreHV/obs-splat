@@ -248,12 +248,15 @@ class ObsSplat(ClipModel):
         return self._encode_heads(frames, flows, feats, exposure, needed)
 
     def _encode_heads(self, frames, flows, feats, exposure, needed):
+        from obssplat.utils.triton_compat import gluon_supported, triton_enabled
+
         b, t = frames.shape[:2]
         payload = None
         if (
             needed is None
             and not torch.is_grad_enabled()
             and feats.is_cuda
+            and triton_enabled()
             and feats.dtype == torch.bfloat16
             and feats.shape[2] == 64
             and t >= 2
@@ -272,7 +275,8 @@ class ObsSplat(ClipModel):
                 self.visibility.log_beta.exp(),
                 self.motion.flow_scale,
                 self.cfg.consistency_weight,
-                aligned=torch.cuda.get_device_capability(feats.device) in ((8, 0), (8, 6), (8, 9), (12, 0)),
+                aligned=gluon_supported()
+                and torch.cuda.get_device_capability(feats.device) in ((8, 0), (8, 6), (8, 9), (12, 0)),
             )
             if (
                 self.cfg.motion_width == 64
@@ -599,10 +603,13 @@ class ObsSplat(ClipModel):
         """Targets (``interval``, ``tau``: ``[M]`` shared by every clip, or ``[B, M]`` per clip) →
         ``[B·M, 3, s·H, s·W]``, clip-major. ``scale`` ≠ 4: the ×4 frame resampled to ×``scale``
         (bicubic, antialiased below 4) or, with the learned scale head and ``scale`` > 4, refined by it."""
+        from obssplat.utils.triton_compat import triton_enabled
+
         h, w = state.frames.shape[-2:]
         project = (
             not torch.is_grad_enabled()
             and state.frames.is_cuda
+            and triton_enabled()
             and self.fusion.out_memory_format == torch.channels_last
             and self.decoder.inp.weight.shape == (192, 256, 1, 1)
             and self.decoder.inp.weight.dtype == torch.float32

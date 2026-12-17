@@ -38,8 +38,8 @@ def _pack_query(X, F1, F2, QIN, BASE, OUT, H, W, N, C: tl.constexpr, P: tl.const
     bx = tl.floor(px)
     by = tl.floor(py)
     # Preserve the distinction between a patch wholly outside and one straddling the border.
-    tl.store(BASE + dst * 2, tl.clamp(bx, -1, W - 1).to(tl.int32), valid)
-    tl.store(BASE + dst * 2 + 1, tl.clamp(by, -1, H - 1).to(tl.int32), valid)
+    tl.store(BASE + dst * 2, tl.minimum(tl.maximum(bx, -1.0), W - 1).to(tl.int32), valid)
+    tl.store(BASE + dst * 2 + 1, tl.minimum(tl.maximum(by, -1.0), H - 1).to(tl.int32), valid)
     c = tl.arange(0, C)
     out = QIN + dst[:, None] * (C + P)
     feat = tl.load(X + src[:, None] * C + c[None, :], valid[:, None], other=0.0)
@@ -88,8 +88,8 @@ def _paired_queries(X, F1, F2, QW, QB, Q, BASE, OUT, H, W, N, B: tl.constexpr):
         py = i // W + fy
         bx = tl.floor(px)
         by = tl.floor(py)
-        tl.store(BASE + dst * 2, tl.clamp(bx, -1, W - 1).to(tl.int32), valid)
-        tl.store(BASE + dst * 2 + 1, tl.clamp(by, -1, H - 1).to(tl.int32), valid)
+        tl.store(BASE + dst * 2, tl.minimum(tl.maximum(bx, -1.0), W - 1).to(tl.int32), valid)
+        tl.store(BASE + dst * 2 + 1, tl.minimum(tl.maximum(by, -1.0), H - 1).to(tl.int32), valid)
         # One angle per sine/cosine pair, y frequencies before x.
         frac = tl.where(p[None, :] < 8, (py - by)[:, None], (px - bx)[:, None])
         angle = tl.div_rn(frac * (2.0 * math.pi / (2.0 + 1e-6)), freq[None, :])
@@ -158,6 +158,22 @@ def _attend(
     tl.store(packed[:, None] + cols[None, :], result, mask[:, None])
 
 
+_HAS_MM_OUT_DTYPE: bool | None = None
+
+
+def _mm_bf16_f32(a: torch.Tensor, b: torch.Tensor, *, out: torch.Tensor | None = None) -> torch.Tensor:
+    """BF16 matmul accumulated and returned in FP32; compatible with PyTorch < 2.10 without ``out_dtype``."""
+    global _HAS_MM_OUT_DTYPE
+    if _HAS_MM_OUT_DTYPE is not False:
+        try:
+            res = torch.mm(a, b, out_dtype=torch.float32, out=out)
+            _HAS_MM_OUT_DTYPE = True
+            return res
+        except TypeError:
+            _HAS_MM_OUT_DTYPE = False
+    return torch.mm(a.float(), b.float(), out=out)
+
+
 @torch.library.custom_op("obssplat::iart_pair", mutates_args=(), device_types="cuda")
 def iart_pair(
     y: torch.Tensor,
@@ -222,9 +238,9 @@ def iart_pair(
             # Both directions read the same projected frame. When it fits,
             # consume FP32 K/V in L2-sized groups, reserving space for queries
             # and output stores. Larger frames keep the batched GEMM.
-            cache = torch.cuda.get_device_properties(y.device).L2_cache_size
+            cache = getattr(torch.cuda.get_device_properties(y.device), "L2_cache_size", 0)
             frame_bytes = h * w * 2 * c * 4
-            capacity = (cache * 5 // 8) // frame_bytes
+            capacity = (cache * 5 // 8) // frame_bytes if cache else 0
             if capacity and n * frame_bytes > cache:
                 step = capacity
             if torch.cuda.get_device_capability(y.device) in ((8, 0), (8, 9)):
@@ -243,7 +259,7 @@ def iart_pair(
         else:
             weight = torch.cat((kw, vw)).bfloat16()
             bias = torch.cat((kb, vb)).bfloat16().float()
-        pos = torch.mm(pe.bfloat16(), weight[:, c:].T, out_dtype=torch.float32) + bias
+        pos = _mm_bf16_f32(pe.bfloat16(), weight[:, c:].T) + bias
         source = y.reshape(-1, c).bfloat16()
         group_heads = 1 if single else heads
         panel_width = 2 * group_heads * (c // heads)
@@ -255,7 +271,7 @@ def iart_pair(
             end = min(n, start + step)
             group = source[start * h * w : end * h * w]
             for index, panel in enumerate(panels):
-                kv = torch.mm(group, panel.T, out_dtype=torch.float32, out=scratch)
+                kv = _mm_bf16_f32(group, panel.T, out=scratch)
                 _attend[(2 * group_heads * triton.cdiv(h * w, 4), end - start)](
                     q,
                     kv,

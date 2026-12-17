@@ -48,7 +48,10 @@ def _project_regions(
     COUNT,
     H: tl.constexpr,
     W: tl.constexpr,
-    FS: tl.constexpr,
+    FS0: tl.constexpr,
+    FS1: tl.constexpr,
+    FS2: tl.constexpr,
+    FS3: tl.constexpr,
     M: tl.constexpr,
     X: tl.constexpr,
 ):
@@ -70,7 +73,7 @@ def _project_regions(
     wy = tl.load(PW + ch * 3 + 1)
     pc = tl.load(PW + ch * 3 + 2)
     b = tl.load(PB + ch)
-    f = tl.load(F + n * FS[0] + (y * FS[2] + x * FS[3])[:, None] + ch[None, :] * FS[1], ok[:, None], 0.0)
+    f = tl.load(F + n * FS0 + (y * FS2 + x * FS3)[:, None] + ch[None, :] * FS1, ok[:, None], 0.0)
     low = tl.fma(
         tl.where(wy[None, :] >= 0, yl[:, None], yh[:, None]),
         wy[None, :],
@@ -118,7 +121,10 @@ def _affine_eval(
     OUT,
     H: gl.constexpr,
     W: gl.constexpr,
-    BS: gl.constexpr,
+    BS0: gl.constexpr,
+    BS1: gl.constexpr,
+    BS2: gl.constexpr,
+    BS3: gl.constexpr,
     K: gl.constexpr,
     X: gl.constexpr,
 ):
@@ -170,7 +176,7 @@ def _affine_eval(
     v = _relu(gl.convert_layout(acc, LO) + gl.load(B1 + oc)[None, :])
     for c in gl.static_range(3):
         diff = gl.sum(v * gl.load(W2 + c * 64 + oc)[None, :], 1) + gl.load(B2 + c)
-        base = gl.load(BASE + n * BS[0] + c * BS[1] + y * BS[2] + x * BS[3])
+        base = gl.load(BASE + n * BS0 + c * BS1 + y * BS2 + x * BS3)
         gl.store(OUT + ((n * 3 + c) * (8 * H) + y) * (8 * W) + x, base + diff)
 
 
@@ -232,7 +238,7 @@ def affine_scale8(
                 count,
                 h,
                 w,
-                feats.stride(),
+                *feats.stride(),
                 16,
                 width,
                 num_warps=4,
@@ -252,7 +258,7 @@ def affine_scale8(
                 dst,
                 h,
                 w,
-                rgb.stride(),
+                *rgb.stride(),
                 8,
                 width,
                 num_warps=1,

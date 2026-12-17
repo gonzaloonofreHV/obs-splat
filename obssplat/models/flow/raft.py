@@ -144,10 +144,13 @@ class _RAFT(tv_raft.RAFT):
         )
         hidden_state, context = torch.tanh(hidden_state), F.relu(context)
 
+        from obssplat.utils.triton_compat import triton_enabled
+
         coords0 = _coords_grid(batch, height, width, context_out.device)
         fast = (
             not torch.is_grad_enabled()
             and context_out.is_cuda
+            and triton_enabled()
             and _PRECISION == "bf16"
             and self.corr_block.radius == 4
             and len(pyramid) == 4

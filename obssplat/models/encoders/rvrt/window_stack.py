@@ -111,9 +111,14 @@ def window_stack(
     hopper = capability == (9, 0)
     sm120 = capability == (12, 0)
     ada = capability in ((8, 0), (8, 6), (8, 9))
+    from obssplat.utils.triton_compat import gluon_supported, tma_descriptor_supported
+
     # q and a are BF16; group and inner are FP32. For a cache-sized stack
     # prefer to keep an inner layer's base for the later group skip.
-    fits = (ada or sm120) and rows * c * 12 <= torch.cuda.get_device_properties(x.device).L2_cache_size
+    l2_size = getattr(torch.cuda.get_device_properties(x.device), "L2_cache_size", 0)
+    fits = (ada or sm120) and l2_size > 0 and rows * c * 12 <= l2_size
+    use_gluon = gluon_supported()
+    use_tma = TensorDescriptor is not None and tma_descriptor_supported()
     with torch.cuda.device(x.device):
         # One warp per row on Ada keeps both norm reductions warp-local.
         entry_rows = 8 if ada else 16
@@ -183,7 +188,7 @@ def window_stack(
                 gelu,
             )
             launched = False
-            if tail.ndim == 2 and (ada or (sm120 and rows <= (1 << 24))):
+            if use_gluon and tail.ndim == 2 and (ada or (sm120 and rows <= (1 << 24))):
                 try:
                     from obssplat.models.encoders.rvrt.tail_sm120 import _descriptor, _tail
                 except (ImportError, AttributeError):  # Triton versions without Gluon warp MMA
@@ -200,7 +205,7 @@ def window_stack(
             if not launched:
                 slabs = hidden = None
                 if tail.ndim == 2:
-                    if TensorDescriptor is None:
+                    if not use_tma:
                         raise RuntimeError(
                             "2D packed RVRT tail requires triton TensorDescriptor or Gluon tail_sm120"
                         )

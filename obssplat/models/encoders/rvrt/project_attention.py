@@ -337,12 +337,14 @@ def _attention_kernel(
 
 
 def _run_attention(x, weight, bias, add, out, wd, sh, sw, capability):
+    from obssplat.utils.triton_compat import gluon_supported, tma_descriptor_supported
+
     b, t, h, w, _ = x.shape
     windows = b * triton.cdiv(t, wd) * triton.cdiv(h, 8) * triton.cdiv(w, 8)
-    if capability in ((8, 0), (8, 6), (8, 9), (12, 0)):
+    if gluon_supported() and capability in ((8, 0), (8, 6), (8, 9), (12, 0)):
         try:
             from obssplat.models.encoders.rvrt.project_sm120 import projected_attention
-        except ImportError:  # Triton versions without Gluon warp MMA
+        except (ImportError, AttributeError):  # Triton versions without Gluon warp MMA
             pass
         else:
             # Bound the offsets even for lanes in the padded part of a window.
@@ -366,9 +368,10 @@ def _run_attention(x, weight, bias, add, out, wd, sh, sw, capability):
             )
             return
     hopper = capability == (9, 0)
+    use_tma = TensorDescriptor is not None and tma_descriptor_supported()
     maps = ()
     if (
-        TensorDescriptor is not None
+        use_tma
         and wd == 1
         and hopper
         and windows >= 256
@@ -383,7 +386,7 @@ def _run_attention(x, weight, bias, add, out, wd, sh, sw, capability):
             TensorDescriptor.from_tensor(matrix, [32, 128]),
             TensorDescriptor.from_tensor(add.view(-1, 64), [64, 64]),
         )
-    elif TensorDescriptor is not None and wd == 2 and hopper and windows >= 256 and add.data_ptr() % 16 == 0:
+    elif use_tma and wd == 2 and hopper and windows >= 256 and add.data_ptr() % 16 == 0:
         maps = (None, None, TensorDescriptor.from_tensor(add.view(-1, 128), [64, 128]))
     # Keep the 4 heads of each window contiguous in gridDim.x to preserve L2 reuse
     # without hitting CUDA's 65,535 gridDim.y limit on 20-frame tiled streams.

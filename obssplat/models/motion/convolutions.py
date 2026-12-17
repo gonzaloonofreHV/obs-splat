@@ -43,7 +43,20 @@ def _bias(X, B, Y, N, C: tl.constexpr, ACT: tl.constexpr, K: tl.constexpr):
 
 
 @triton.jit
-def _payload(X, W, B, RGB, OUT, HEIGHT: tl.constexpr, WIDTH: tl.constexpr, S: tl.constexpr, M: tl.constexpr):
+def _payload(
+    X,
+    W,
+    B,
+    RGB,
+    OUT,
+    HEIGHT: tl.constexpr,
+    WIDTH: tl.constexpr,
+    S0: tl.constexpr,
+    S1: tl.constexpr,
+    S2: tl.constexpr,
+    S3: tl.constexpr,
+    M: tl.constexpr,
+):
     n = tl.program_id(1).to(tl.int64)
     p = tl.program_id(0) * M + tl.arange(0, M)
     d = tl.arange(0, 64)
@@ -55,9 +68,7 @@ def _payload(X, W, B, RGB, OUT, HEIGHT: tl.constexpr, WIDTH: tl.constexpr, S: tl
     val = v + tl.load(B + oc).to(tl.bfloat16).to(tl.float32)[None, :]
     tl.store(OUT + row[:, None] * 19 + oc[None, :], val, (p < HEIGHT * WIDTH)[:, None])
     for c in tl.static_range(3):
-        r = tl.load(
-            RGB + n * S[0] + c * S[1] + (p // WIDTH) * S[2] + (p % WIDTH) * S[3], p < HEIGHT * WIDTH, 0.0
-        )
+        r = tl.load(RGB + n * S0 + c * S1 + (p // WIDTH) * S2 + (p % WIDTH) * S3, p < HEIGHT * WIDTH, 0.0)
         tl.store(OUT + row * 19 + 16 + c, r, p < HEIGHT * WIDTH)
 
 
@@ -86,15 +97,22 @@ def head_convs(
     ):
         raise ValueError("invalid frame heads")
     with torch.cuda.device(x.device), torch.autocast("cuda", enabled=False):
+        from obssplat.utils.triton_compat import gluon_supported
+
         direct = None
         capability = torch.cuda.get_device_capability(x.device)
-        if n > 0 and min(h, w) > 1 and capability in ((8, 0), (8, 6), (8, 9), (9, 0), (12, 0)):
+        if (
+            n > 0
+            and min(h, w) > 1
+            and capability in ((8, 0), (8, 6), (8, 9), (9, 0), (12, 0))
+            and gluon_supported()
+        ):
             try:
                 if capability in ((8, 0), (8, 6), (8, 9), (12, 0)):
                     from obssplat.models.motion.head_sm120 import convolution as direct
                 else:
                     from obssplat.models.motion.head_hopper import convolution as direct
-            except ImportError:
+            except (ImportError, AttributeError):
                 pass  # Triton versions without Gluon im2col descriptors
 
         def kernel_w(v):
@@ -126,7 +144,7 @@ def head_convs(
         hidden = act(feat, 5)
         out = feat.new_empty((n, h, w, 19))
         _payload[(triton.cdiv(h * w, 64), n)](
-            hidden, weights[6].contiguous(), biases[6].contiguous(), rgb, out, h, w, rgb.stride(), 64
+            hidden, weights[6].contiguous(), biases[6].contiguous(), rgb, out, h, w, *rgb.stride(), 64
         )
         return maps, out.permute(0, 3, 1, 2)
 

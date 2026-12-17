@@ -359,21 +359,18 @@ def prepare_windows(module: RSTBWithInputConv, size: tuple[int, int, int]) -> Pr
     params = [module.norm_in.weight, module.norm_in.bias, first.norm1.weight, first.norm1.bias]
     config = [window[0]]
     eps = [module.norm_in.eps, first.norm1.eps]
+    from obssplat.utils.triton_compat import gluon_supported, tma_descriptor_supported
+
     capability = torch.cuda.get_device_capability(module.norm_in.weight.device)
     has_gluon_tail = False
-    if capability in ((8, 0), (8, 6), (8, 9), (12, 0)):
+    if gluon_supported() and capability in ((8, 0), (8, 6), (8, 9), (12, 0)):
         try:
             from obssplat.models.encoders.rvrt import tail_sm120 as _  # noqa: F401
         except (ImportError, AttributeError):
             has_gluon_tail = False
         else:
             has_gluon_tail = True
-    try:
-        from triton.tools.tensor_descriptor import TensorDescriptor as _  # noqa: F401
-    except (ImportError, AttributeError):
-        has_tma_desc = False
-    else:
-        has_tma_desc = True
+    has_tma_desc = tma_descriptor_supported()
     # Stage all weights with cp.async on Ampere/Ada (requires Gluon tail_sm120) and TMA on Hopper/Blackwell.
     tile_inner = (capability in ((8, 0), (8, 6), (8, 9)) and has_gluon_tail) or (
         capability == (12, 0) and (has_gluon_tail or has_tma_desc)

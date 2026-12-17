@@ -57,15 +57,38 @@ def _source(
     H: tl.constexpr,
     W: tl.constexpr,
     CH: tl.constexpr,
+    CHP: tl.constexpr,
     K: tl.constexpr,
+    KP: tl.constexpr,
     VK: tl.constexpr,
-    PS: tl.constexpr,
-    FS: tl.constexpr,
-    AS: tl.constexpr,
-    VS: tl.constexpr,
-    ZS: tl.constexpr,
-    CS: tl.constexpr,
-    ES: tl.constexpr,
+    VKP: tl.constexpr,
+    PS0: tl.constexpr,
+    PS1: tl.constexpr,
+    PS2: tl.constexpr,
+    PS3: tl.constexpr,
+    FS0: tl.constexpr,
+    FS1: tl.constexpr,
+    FS2: tl.constexpr,
+    FS3: tl.constexpr,
+    AS0: tl.constexpr,
+    AS1: tl.constexpr,
+    AS2: tl.constexpr,
+    AS3: tl.constexpr,
+    AS4: tl.constexpr,
+    VS0: tl.constexpr,
+    VS1: tl.constexpr,
+    VS2: tl.constexpr,
+    VS3: tl.constexpr,
+    ZS0: tl.constexpr,
+    ZS1: tl.constexpr,
+    ZS2: tl.constexpr,
+    CS0: tl.constexpr,
+    CS1: tl.constexpr,
+    CS2: tl.constexpr,
+    ES0: tl.constexpr,
+    ES1: tl.constexpr,
+    ES2: tl.constexpr,
+    ES3: tl.constexpr,
     CLAMP: tl.constexpr,
     D: tl.constexpr,
     M: tl.constexpr,
@@ -77,31 +100,31 @@ def _source(
     x, y = p % W, p // W
     mask = p < H * W
     i = s.to(tl.int64) * H * W + p
-    k = tl.arange(0, triton.next_power_of_2(K))
+    k = tl.arange(0, KP)
     basis = tl.load(BASIS + s * K + k, k < K, 0.0)
-    ap = (idx * AS[0] + y * AS[2] + x * AS[3])[:, None] + k[None, :] * AS[4]
+    ap = (idx * AS0 + y * AS2 + x * AS3)[:, None] + k[None, :] * AS4
     for c in tl.static_range(2):
-        a = tl.load(A + ap + c * AS[1], mask[:, None] & (k < K)[None, :], 0.0)
+        a = tl.load(A + ap + c * AS1, mask[:, None] & (k < K)[None, :], 0.0)
         residual = tl.sum(a * basis[None, :], axis=1)
-        f = tl.load(F + idx * FS[0] + c * FS[1] + y * FS[2] + x * FS[3], mask, 0.0)
+        f = tl.load(F + idx * FS0 + c * FS1 + y * FS2 + x * FS3, mask, 0.0)
         disp = dt * f + residual
         tl.store(POS + i * 2 + c, 4.0 * ((x if c == 0 else y) + disp) + 1.5, mask)
-    v = tl.arange(0, triton.next_power_of_2(VK))
-    vp = (idx * VS[0] + y * VS[1] + x * VS[2])[:, None] + v[None, :] * VS[3]
+    v = tl.arange(0, VKP)
+    vp = (idx * VS0 + y * VS1 + x * VS2)[:, None] + v[None, :] * VS3
     logits = tl.load(V + vp, mask[:, None] & (v < VK)[None, :], 0.0)
     lg = tl.sum(logits * tl.load(VB + s * VK + v, v < VK, 0.0)[None, :], 1)
-    z = tl.load(Z + idx * ZS[0] + y * ZS[1] + x * ZS[2], mask, 0.0)
-    con = tl.load(C + idx * CS[0] + y * CS[1] + x * CS[2], mask, 0.0)
+    z = tl.load(Z + idx * ZS0 + y * ZS1 + x * ZS2, mask, 0.0)
+    con = tl.load(C + idx * CS0 + y * CS1 + x * CS2, mask, 0.0)
     weight = (
         tl.div_rn(1.0, 1.0 + libdevice.exp(-lg))
         * libdevice.exp(tl.minimum(tl.maximum(z, -CLAMP), CLAMP))
         * con
     )
     tl.store(WEIGHT + i, weight * tl.load(VALID + s), mask)
-    ch = tl.arange(0, triton.next_power_of_2(CH + 1))
-    pp = (idx * PS[0] + y * PS[2] + x * PS[3])[:, None] + ch[None, :] * PS[1]
+    ch = tl.arange(0, CHP)
+    pp = (idx * PS0 + y * PS2 + x * PS3)[:, None] + ch[None, :] * PS1
     v = tl.load(P + pp, mask[:, None] & (ch < CH)[None, :], 0.0).to(tl.float32)
-    err = tl.load(E + idx * ES[0] + y * ES[2] + x * ES[3], mask, 0.0)
+    err = tl.load(E + idx * ES0 + y * ES2 + x * ES3, mask, 0.0)
     tl.store(
         OUT + i[:, None] * (CH + 1) + ch[None, :],
         tl.where(ch[None, :] == CH, err[:, None], v),
@@ -148,9 +171,13 @@ def source_maps(
     out = dt.new_empty((m * d, h * w, ch + 1))
     pos = dt.new_empty((m * d, h * w, 2))
     weight = dt.new_empty((m * d, h * w))
+    chp = triton.next_power_of_2(ch + 1)
+    kp = triton.next_power_of_2(k)
+    vkp = triton.next_power_of_2(vk)
     with torch.cuda.device(payload.device):
         for side in range(2):
             maps = directions[6 * side : 6 * side + 6]
+            strides = [s for v in (payload, *maps) for s in v.stride()]
             _source[(triton.cdiv(h * w, 64), m)](
                 payload,
                 *maps,
@@ -166,9 +193,12 @@ def source_maps(
                 h,
                 w,
                 ch,
+                chp,
                 k,
+                kp,
                 vk,
-                *[v.stride() for v in (payload, *maps)],
+                vkp,
+                *strides,
                 clamp,
                 side,
                 64,

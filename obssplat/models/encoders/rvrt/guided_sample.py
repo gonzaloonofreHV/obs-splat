@@ -453,7 +453,8 @@ def _project_qkv(
             # If the input and one BF16 output panel won't fit comfortably
             # in L2, bring the two consumers of the same input closer together.
             footprint = h * w * c * (max(a.element_size() for a in (q, k, v)) + 2)
-            if footprint > torch.cuda.get_device_properties(q.device).L2_cache_size * 3 // 4:
+            l2_size = getattr(torch.cuda.get_device_properties(q.device), "L2_cache_size", 0)
+            if l2_size and footprint > l2_size * 3 // 4:
                 band = 64
         grid = (band * 2, triton.cdiv(tiles, band)) if band else (tiles, 2)
         _qkv_kernel[(*grid, b * t * 3)](
@@ -661,8 +662,12 @@ def _guided_output(x: torch.Tensor, weights: list[torch.Tensor], biases: list[to
             ic, oc = channels[i : i + 2]
             if w.shape != (oc, ic) or b.shape != (oc,) or not (w.device == b.device == x.device):
                 raise ValueError("guided output: mismatched projection shape/device")
-        if torch.cuda.get_device_capability(x.device) in ((8, 0), (8, 6), (8, 9), (12, 0)) and rows < (
-            1 << 23
+        from obssplat.utils.triton_compat import gluon_supported
+
+        if (
+            gluon_supported()
+            and torch.cuda.get_device_capability(x.device) in ((8, 0), (8, 6), (8, 9), (12, 0))
+            and rows < (1 << 23)
         ):
             try:
                 from obssplat.models.encoders.rvrt.guided_sm120 import project_output

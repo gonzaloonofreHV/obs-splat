@@ -52,19 +52,26 @@ def _direction(
     FLOW,
     ERR,
     CONS,
-    n,
-    clip,
-    t,
-    p,
+    B: tl.constexpr,
     T: tl.constexpr,
     H: tl.constexpr,
     W: tl.constexpr,
-    FS: tl.constexpr,
+    FS0: tl.constexpr,
+    FS1: tl.constexpr,
+    FS2: tl.constexpr,
+    FS3: tl.constexpr,
+    FS4: tl.constexpr,
     SCALE: tl.constexpr,
     CONSISTENCY: tl.constexpr,
     BACK: tl.constexpr,
+    M: tl.constexpr,
     PITCH: tl.constexpr,
 ):
+    p = tl.program_id(0) * M + tl.arange(0, M)
+    idx_bt = tl.program_id(1)
+    clip = idx_bt // T
+    t = idx_bt % T
+    n = idx_bt + B * T if BACK else idx_bt
     area: tl.constexpr = H * W
     step: tl.constexpr = -1 if BACK else 1
     edge = t - 1 if BACK else t
@@ -105,10 +112,10 @@ def _direction(
     bx = fx + _interp(G, start, i0, i1, i2, i3, w0, w1, w2, w3, active)
     by = fy + _interp(G, start + area, i0, i1, i2, i3, w0, w1, w2, w3, active)
     err = tl.sqrt_rn(bx * bx + by * by)
-    var = tl.full(p.shape, 0, tl.float32)
+    var = tl.full((M,), 0, tl.float32)
     for c in tl.static_range(2):
-        sm = tl.full(p.shape, 0, tl.float32)
-        ss = tl.full(p.shape, 0, tl.float32)
+        sm = tl.full((M,), 0, tl.float32)
+        ss = tl.full((M,), 0, tl.float32)
         for k in tl.static_range(9):
             j = tl.minimum(tl.maximum(y + k // 3 - 1, 0), H - 1) * W + tl.minimum(
                 tl.maximum(x + k % 3 - 1, 0), W - 1
@@ -134,7 +141,7 @@ def _direction(
         # output row makes partial-sector writes expensive on sm_120.
         even = tl.join(tl.join(fx * SCALE, nxv * SCALE), tl.join(ox * SCALE, libdevice.log1p(err)))
         odd = tl.join(tl.join(fy * SCALE, nyv * SCALE), tl.join(oy * SCALE, libdevice.log1p(var)))
-        aux = tl.reshape(tl.join(even, odd), (p.shape[0], 8))
+        aux = tl.reshape(tl.join(even, odd), (M, 8))
         fields = dest[:, None] + tl.arange(0, 8)[None, :]
         tl.store(X + fields, aux, (p < area)[:, None])
         for j in tl.static_range(8, PITCH - 128, 8):
@@ -149,18 +156,18 @@ def _direction(
         tl.store(X + dest + 6, libdevice.log1p(err), p < area)
         tl.store(X + dest + 7, libdevice.log1p(var), p < area)
     ch = tl.arange(0, 64)
-    lane = ch[None, :] * FS[2]
-    src = clip * FS[0] + t * FS[1]
-    local = tl.load(FEAT + src + lane + (y * FS[3] + x * FS[4])[:, None], (p < area)[:, None], 0.0)
+    lane = ch[None, :] * FS2
+    src = clip * FS0 + t * FS1
+    local = tl.load(FEAT + src + lane + (y * FS3 + x * FS4)[:, None], (p < area)[:, None], 0.0)
     tl.store(X + (pix * PITCH)[:, None] + ch[None, :], local, (p < area)[:, None])
-    dst = clip * FS[0] + there * FS[1] + lane
+    dst = clip * FS0 + there * FS1 + lane
     aligned = _interp(
         FEAT,
         dst,
-        (y0 * FS[3] + x0 * FS[4])[:, None],
-        (y0 * FS[3] + x1 * FS[4])[:, None],
-        (y1 * FS[3] + x0 * FS[4])[:, None],
-        (y1 * FS[3] + x1 * FS[4])[:, None],
+        (y0 * FS3 + x0 * FS4)[:, None],
+        (y0 * FS3 + x1 * FS4)[:, None],
+        (y1 * FS3 + x0 * FS4)[:, None],
+        (y1 * FS3 + x1 * FS4)[:, None],
         w0[:, None],
         w1[:, None],
         w2[:, None],
@@ -168,61 +175,6 @@ def _direction(
         (p < area)[:, None],
     )
     tl.store(X + (pix * PITCH + 64)[:, None] + ch[None, :], aligned, (p < area)[:, None])
-
-
-@triton.jit
-def _pack(
-    FEAT,
-    F,
-    G,
-    ALPHA,
-    BETA,
-    X,
-    FLOW,
-    ERR,
-    CONS,
-    B: tl.constexpr,
-    T: tl.constexpr,
-    H: tl.constexpr,
-    W: tl.constexpr,
-    FS: tl.constexpr,
-    SCALE: tl.constexpr,
-    FLAG: tl.constexpr,
-    M: tl.constexpr,
-    PITCH: tl.constexpr,
-):
-    p = tl.program_id(0) * M + tl.arange(0, M)
-    n = tl.program_id(1)
-    clip = n // T % B
-    t = n % T
-    if n < B * T:
-        _direction(
-            FEAT,
-            F,
-            G,
-            ALPHA,
-            BETA,
-            X,
-            FLOW,
-            ERR,
-            CONS,
-            n,
-            clip,
-            t,
-            p,
-            T,
-            H,
-            W,
-            FS,
-            SCALE,
-            FLAG,
-            False,
-            PITCH,
-        )
-    else:
-        _direction(
-            FEAT, G, F, ALPHA, BETA, X, FLOW, ERR, CONS, n, clip, t, p, T, H, W, FS, SCALE, FLAG, True, PITCH
-        )
 
 
 @torch.library.custom_op("obssplat::pack_motion", mutates_args=(), device_types="cuda")
@@ -254,11 +206,14 @@ def pack_motion(
     f = fwd.new_empty((2, b * t, 2, h, w))
     e = fwd.new_empty((2, b * t, h, w))
     c = torch.empty_like(e)
+    fwd_c, bwd_c = fwd.contiguous(), bwd.contiguous()
+    fs = feat.stride()
+    grid = (triton.cdiv(h * w, 32), b * t)
     with torch.cuda.device(feat.device):
-        _pack[(triton.cdiv(h * w, 32), 2 * b * t)](
+        _direction[grid](
             feat,
-            fwd.contiguous(),
-            bwd.contiguous(),
+            fwd_c,
+            bwd_c,
             alpha,
             beta,
             x,
@@ -269,9 +224,32 @@ def pack_motion(
             t,
             h,
             w,
-            feat.stride(),
+            *fs,
             scale,
             consistency,
+            False,
+            32,
+            pitch,
+            enable_fp_fusion=False,
+        )
+        _direction[grid](
+            feat,
+            bwd_c,
+            fwd_c,
+            alpha,
+            beta,
+            x,
+            f,
+            e,
+            c,
+            b,
+            t,
+            h,
+            w,
+            *fs,
+            scale,
+            consistency,
+            True,
             32,
             pitch,
             enable_fp_fusion=False,

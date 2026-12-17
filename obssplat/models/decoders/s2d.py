@@ -38,19 +38,24 @@ class FiLMResBlock(nn.Module):
 
     def forward(self, x: torch.Tensor, cond: torch.Tensor) -> torch.Tensor:
         film = self.film(cond)
+        from obssplat.utils.triton_compat import gluon_supported, triton_enabled
+
         if (
             not torch.is_grad_enabled()
             and x.is_cuda
+            and triton_enabled()
             and x.dtype == film.dtype == torch.bfloat16
             and x.is_contiguous(memory_format=torch.channels_last)
             and self.conv1.weight.dtype == torch.float32
             and torch.is_autocast_enabled("cuda")
             and torch.get_autocast_dtype("cuda") == torch.bfloat16
         ):
-            from obssplat.models.decoders.film import film_conv, film_epilogue
+            from obssplat.models.decoders.film import film_epilogue, get_film_ops
 
+            film_conv, _ = get_film_ops()
             if (
                 film_conv is not None
+                and gluon_supported()
                 and x.shape[1] == 192
                 and torch.cuda.get_device_capability(x.device) in ((8, 0), (8, 6), (8, 9), (9, 0), (12, 0))
             ):
@@ -156,10 +161,13 @@ class S2DDecoder(nn.Module):
             if exposure is None:
                 raise ValueError("this decoder takes the targets' exposure")
             cond = cond + self.exposure_mlp(exposure.to(cond_dtype))
+        from obssplat.utils.triton_compat import gluon_supported, triton_enabled
+
         stack = None
         if (
             not torch.is_grad_enabled()
             and x.is_cuda
+            and gluon_supported()
             and x.dtype == cond.dtype == torch.bfloat16
             and x.shape[1] == 192
             and self.blocks
@@ -169,9 +177,9 @@ class S2DDecoder(nn.Module):
             and torch.get_autocast_dtype("cuda") == torch.bfloat16
             and torch.cuda.get_device_capability(x.device) in ((8, 0), (8, 6), (8, 9), (9, 0), (12, 0))
         ):
-            from obssplat.models.decoders.film import film_stack
+            from obssplat.models.decoders.film import get_film_ops
 
-            stack = film_stack
+            _, stack = get_film_ops()
         if stack is None:
             for block in self.blocks:
                 x = block(x, cond)
@@ -188,6 +196,7 @@ class S2DDecoder(nn.Module):
         if base is not None:
             if (
                 stack is not None
+                and gluon_supported()
                 and self.scale == 4
                 and torch.cuda.get_device_capability(x.device) in ((8, 0), (8, 6), (8, 9))
             ):
@@ -198,10 +207,16 @@ class S2DDecoder(nn.Module):
                 else:
                     rgb = rgb_head(x, self.head.weight, self.head.bias, base)
                     return (rgb, x) if return_features else rgb
-            from obssplat.models.decoders.rgb_output import finish_rgb
+            if triton_enabled():
+                from obssplat.models.decoders.rgb_output import finish_rgb
 
-            head = F.conv2d(x, self.head.weight, padding=1)
-            rgb = finish_rgb(head.contiguous(memory_format=torch.channels_last), self.head.bias, base)
+                head = F.conv2d(x, self.head.weight, padding=1)
+                rgb = finish_rgb(head.contiguous(memory_format=torch.channels_last), self.head.bias, base)
+                return (rgb, x) if return_features else rgb
+            head = self.head(x)
+            rgb = (
+                F.pixel_shuffle(base.flatten(3).permute(0, 3, 1, 2), self.scale) if base.ndim == 5 else base
+            ) + F.pixel_shuffle(head, self.scale).float()
             return (rgb, x) if return_features else rgb
         head = self.head(x)
         if (

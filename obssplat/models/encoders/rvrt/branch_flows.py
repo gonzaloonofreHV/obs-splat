@@ -27,13 +27,22 @@ def flows_reference(flows: torch.Tensor, backward: bool) -> tuple[torch.Tensor, 
 
 @triton.jit
 def _warp(
-    src, x, y, valid, H: tl.constexpr, W: tl.constexpr, SY: tl.constexpr, SX: tl.constexpr, SC: tl.constexpr
+    src,
+    x,
+    y,
+    valid,
+    H: tl.constexpr,
+    W: tl.constexpr,
+    SY: tl.constexpr,
+    SX: tl.constexpr,
+    SC: tl.constexpr,
+    K: tl.constexpr,
 ):
     # Same normalized FP32 grid and inverse (align_corners=True) as flow_warp.
     x = (2.0 * x * (1.0 / max(W - 1, 1)) - 1.0 + 1.0) * (0.5 * (W - 1))
     y = (2.0 * y * (1.0 / max(H - 1, 1)) - 1.0 + 1.0) * (0.5 * (H - 1))
     x0, y0 = tl.floor(x).to(tl.int32), tl.floor(y).to(tl.int32)
-    vx, vy = tl.full(x.shape, 0, tl.float32), tl.full(x.shape, 0, tl.float32)
+    vx, vy = tl.full((K,), 0, tl.float32), tl.full((K,), 0, tl.float32)
     for corner in tl.static_range(4):
         rx, ry = corner % 2, corner // 2
         xx, yy = x0 + rx, y0 + ry
@@ -54,7 +63,11 @@ def _compose(
     H: tl.constexpr,
     W: tl.constexpr,
     B: tl.constexpr,
-    S: tl.constexpr,
+    S0: tl.constexpr,
+    S1: tl.constexpr,
+    S2: tl.constexpr,
+    S3: tl.constexpr,
+    S4: tl.constexpr,
     BACK: tl.constexpr,
     LAST: tl.constexpr,
     K: tl.constexpr,
@@ -66,22 +79,22 @@ def _compose(
     m = p < H * W
     s: tl.constexpr = -1 if BACK else 1
     j = T - 2 - 2 * i if BACK else 2 * i + 1
-    mid = F + b.to(tl.int64) * S[0] + j * S[1]
-    off = y * S[2] + x * S[3]
+    mid = F + b.to(tl.int64) * S0 + j * S1
+    off = y * S2 + x * S3
     out = k.to(tl.int64) * 2 * H * W * 2
     if LAST:
-        f = mid + s * S[1]
+        f = mid + s * S1
         dx = tl.load(f + off, m, 0.0)
-        dy = tl.load(f + off + S[4], m, 0.0)
-        vx, vy = _warp(N1 + out, x + dx, y + dy, m, H, W, 2 * W, 2, 1)
+        dy = tl.load(f + off + S4, m, 0.0)
+        vx, vy = _warp(N1 + out, x + dx, y + dy, m, H, W, 2 * W, 2, 1, K)
         tl.store(N2 + out + (H * W + p) * 2, dx + vx, m)
         tl.store(N2 + out + (H * W + p) * 2 + 1, dy + vy, m)
     else:
         z = tl.program_id(2)
-        f = mid + z * s * S[1]
+        f = mid + z * s * S1
         dx = tl.load(f + off, m, 0.0)
-        dy = tl.load(f + off + S[4], m, 0.0)
-        vx, vy = _warp(f - s * S[1], x + dx, y + dy, m, H, W, S[2], S[3], S[4])
+        dy = tl.load(f + off + S4, m, 0.0)
+        vx, vy = _warp(f - s * S1, x + dx, y + dy, m, H, W, S2, S3, S4, K)
         tl.store(N1 + out + (z * H * W + p) * 2, dx + vx, m)
         tl.store(N1 + out + (z * H * W + p) * 2 + 1, dy + vy, m)
         if z == 0:
@@ -107,7 +120,7 @@ def branch_flows(flows: torch.Tensor, backward: bool) -> tuple[torch.Tensor, tor
         with torch.cuda.device(flows.device):
             for last in (False, True):
                 _compose[(*grid, 1 if last else 2)](
-                    flows, n1, n2, t, h, w, b, flows.stride(), backward, last, 128, enable_fp_fusion=False
+                    flows, n1, n2, t, h, w, b, *flows.stride(), backward, last, 128, enable_fp_fusion=False
                 )
     return n1, n2
 
