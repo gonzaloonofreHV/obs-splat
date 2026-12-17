@@ -9,8 +9,21 @@ import time
 from dataclasses import replace
 from pathlib import Path
 
-from obssplat.api import HALO, OVERLAP, SCALES, TILE, load_model, upscale_video
+from obssplat.api import HALO, OVERLAP, SCALES, load_model, upscale_video
 from obssplat.video_io import CODEC_PROFILES
+
+
+def _parse_tile_args(raw: list[str] | None) -> tuple[int | str, int, int]:
+    """Parse ``--tile auto`` or ``--tile SIZE [OVERLAP [HALO]]``."""
+    if not raw:
+        return ("auto", OVERLAP, HALO)
+    if len(raw) > 3:
+        raise SystemExit(f"--tile accepts 1 to 3 values (auto or SIZE [OVERLAP HALO]), got {raw}")
+    first = raw[0].strip().lower()
+    tile_val: int | str = "auto" if first in ("auto", "0") else int(raw[0])
+    overlap_val = int(raw[1]) if len(raw) >= 2 else OVERLAP
+    halo_val = int(raw[2]) if len(raw) >= 3 else HALO
+    return (tile_val, overlap_val, halo_val)
 
 
 def _parse_int_list(raw: str) -> tuple[int, ...]:
@@ -64,6 +77,8 @@ def _upscale(args: argparse.Namespace) -> int:
                 raise SystemExit(f"no videos or image frames found in {in_path}")
             batch_videos = vids
 
+    tile_sz, tile_ov, tile_halo = _parse_tile_args(args.tile)
+
     if args.gpus:
         from obssplat.runtime.multi_gpu import parse_gpu_list, upscale_video_multi_gpu
 
@@ -89,9 +104,10 @@ def _upscale(args: argparse.Namespace) -> int:
                     time_scale=args.time_scale,
                     exposure=args.exposure,
                     roi=tuple(args.roi) if args.roi else None,
-                    tile=args.tile[0],
-                    overlap=args.tile[1],
-                    halo=args.tile[2],
+                    tile=tile_sz,
+                    overlap=tile_ov,
+                    halo=tile_halo,
+                    backend=args.backend,
                     max_frames=args.max_frames,
                     crf=args.crf,
                     codec=args.codec,
@@ -120,9 +136,10 @@ def _upscale(args: argparse.Namespace) -> int:
             time_scale=args.time_scale,
             exposure=args.exposure,
             roi=tuple(args.roi) if args.roi else None,
-            tile=args.tile[0],
-            overlap=args.tile[1],
-            halo=args.tile[2],
+            tile=tile_sz,
+            overlap=tile_ov,
+            halo=tile_halo,
+            backend=args.backend,
             max_frames=args.max_frames,
             crf=args.crf,
             codec=args.codec,
@@ -140,7 +157,9 @@ def _upscale(args: argparse.Namespace) -> int:
         print(json.dumps(report, indent=2))
         return 0
 
-    model = load_model(args.weights, args.device, lora=args.lora, lora_scale=args.lora_scale)
+    model = load_model(
+        args.weights, args.device, lora=args.lora, lora_scale=args.lora_scale, backend=args.backend
+    )
 
     def _run_one(src: Path, dst: Path) -> dict:
         cb = _progress_printer(src.name, enabled=not args.no_progress)
@@ -152,9 +171,9 @@ def _upscale(args: argparse.Namespace) -> int:
             time_scale=args.time_scale,
             exposure=args.exposure,
             roi=tuple(args.roi) if args.roi else None,
-            tile=args.tile[0],
-            overlap=args.tile[1],
-            halo=args.tile[2],
+            tile=tile_sz,
+            overlap=tile_ov,
+            halo=tile_halo,
             max_frames=args.max_frames,
             crf=args.crf,
             codec=args.codec,
@@ -527,6 +546,7 @@ def _ui(args: argparse.Namespace) -> int:
     launch_ui(
         weights=args.weights,
         device=args.device,
+        backend=args.backend,
         lora=args.lora,
         host=args.host,
         port=args.port,
@@ -579,11 +599,10 @@ def main(argv: list[str] | None = None) -> int:
     )
     up.add_argument(
         "--tile",
-        type=int,
-        nargs=3,
-        default=(TILE, OVERLAP, HALO),
-        metavar=("SIZE", "OVERLAP", "HALO"),
-        help="spatial tiling of large frames, in input pixels",
+        nargs="+",
+        default=None,
+        metavar="TILE",
+        help="spatial tiling: 'auto' (default, VRAM-aware) or SIZE [OVERLAP [HALO]] in input pixels",
     )
     up.add_argument("--max-frames", type=int, help="only the first N input frames")
     up.add_argument(
@@ -625,6 +644,12 @@ def main(argv: list[str] | None = None) -> int:
     up.add_argument("--no-progress", action="store_true", help="disable stderr progress bar")
     up.add_argument(
         "--gpus", help="comma-separated CUDA GPU indices (e.g. 0,1) or 'all' for parallel upscale"
+    )
+    up.add_argument(
+        "--backend",
+        choices=("auto", "triton", "pytorch"),
+        default="auto",
+        help="CUDA kernel backend: auto (default), triton, or pytorch (zero Triton dependency)",
     )
     up.add_argument("--device", default="cuda")
 
@@ -829,6 +854,12 @@ def main(argv: list[str] | None = None) -> int:
     ui.add_argument("--weights", "-w", help="ObsSplat weights file (default: $OBSSPLAT_WEIGHTS)")
     ui.add_argument("--lora", help="optional default LoRA adapter file")
     ui.add_argument("--device", default="cuda")
+    ui.add_argument(
+        "--backend",
+        choices=("auto", "triton", "pytorch"),
+        default="auto",
+        help="CUDA kernel backend: auto (default), triton, or pytorch",
+    )
     ui.add_argument("--host", default="0.0.0.0", help="bind address (default: 0.0.0.0)")
     ui.add_argument("--port", type=int, default=7860, help="HTTP port (default: 7860)")
     ui.add_argument("--share", action="store_true", help="create a public Gradio share link")

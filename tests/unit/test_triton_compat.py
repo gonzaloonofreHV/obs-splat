@@ -116,9 +116,139 @@ def test_no_unguarded_gluon_imports_in_dispatch_modules():
     ]
     for rel in dispatch_files:
         txt = (REPO_ROOT / rel).read_text(encoding="utf-8")
-        assert "except ImportError" in txt or "except (ImportError, AttributeError)" in txt, (
-            f"missing ImportError guard in {rel}"
-        )
+        assert "gluon_supported" in txt, f"missing gluon_supported() gate in {rel}"
+        assert (
+            "except ImportError" in txt
+            or "except (ImportError, AttributeError)" in txt
+            or rel in ("obssplat/models/decoders/s2d.py",)
+        ), f"missing ImportError guard in {rel}"
     # Sanity: ensure obssplat imports cleanly on CPU regardless of Gluon availability.
     mod = importlib.import_module("obssplat")
     assert hasattr(mod, "load_model")
+
+
+def test_no_constexpr_subscripts_or_host_triton_calls_in_jit_kernels():
+    """Guard against Triton 3.6/3.7 & triton-windows compile errors across all @triton.jit kernels."""
+    import ast
+
+    bad: list[str] = []
+    for path in sorted((REPO_ROOT / "obssplat").rglob("*.py")):
+        src = path.read_text(encoding="utf-8")
+        if "triton" not in src:
+            continue
+        tree = ast.parse(src, filename=str(path))
+        rel = path.relative_to(REPO_ROOT)
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.FunctionDef):
+                continue
+            decs = [ast.unparse(d) for d in node.decorator_list]
+            if not any(d == "triton.jit" or d.startswith("triton.jit(") for d in decs):
+                continue
+            ce_params = {
+                arg.arg
+                for arg in node.args.args
+                if arg.annotation and "constexpr" in ast.unparse(arg.annotation)
+            }
+            for sub in ast.walk(node):
+                if isinstance(sub, ast.Subscript) and isinstance(sub.value, ast.Name):
+                    if sub.value.id in ce_params:
+                        bad.append(f"{rel}:{sub.lineno} constexpr subscript {ast.unparse(sub)}")
+                if (
+                    isinstance(sub, ast.Attribute)
+                    and isinstance(sub.value, ast.Name)
+                    and sub.value.id == "triton"
+                    and sub.attr != "jit"
+                ):
+                    bad.append(f"{rel}:{sub.lineno} host call {ast.unparse(sub)} inside @triton.jit")
+                if (
+                    isinstance(sub, ast.Attribute)
+                    and isinstance(sub.value, ast.Name)
+                    and sub.value.id == "tl"
+                    and sub.attr == "clamp"
+                ):
+                    bad.append(f"{rel}:{sub.lineno} non-portable tl.clamp inside @triton.jit")
+    assert bad == [], "Triton < 3.8 portability regressions:\n" + "\n".join(bad)
+
+
+def test_triton_compat_version_platform_and_backend_guards(monkeypatch: pytest.MonkeyPatch):
+    from obssplat.utils import triton_compat
+
+    assert triton_compat.parse_version("3.8.0") == (3, 8, 0)
+    assert triton_compat.parse_version("3.7.1+gitabcdef") == (3, 7, 1)
+    assert triton_compat.parse_version("3.6") == (3, 6, 0)
+    assert triton_compat.parse_version("") is None
+
+    # Save/restore backend state cleanly
+    prev = triton_compat._backend
+    try:
+        monkeypatch.delenv(triton_compat.GLUON_ENV, raising=False)
+        monkeypatch.delenv(triton_compat.TMA_ENV, raising=False)
+        monkeypatch.delenv(triton_compat.CUDA_GRAPHS_ENV, raising=False)
+        monkeypatch.setattr(triton_compat, "triton_installed", lambda: True)
+        monkeypatch.setattr(triton_compat, "triton_version_str", lambda: "3.7.1")
+        monkeypatch.setattr(triton_compat, "_triton_probe_ok", None)
+        triton_compat.set_backend("auto")
+
+        # Triton 3.7.1 on Linux: Triton enabled, but Gluon & TMA disabled
+        monkeypatch.setattr(sys, "platform", "linux")
+        assert triton_compat.triton_enabled() is True
+        assert triton_compat.gluon_supported() is False
+        assert triton_compat.tma_descriptor_supported() is False
+        assert triton_compat.cuda_graphs_supported() is True
+        assert triton_compat.active_cuda_backend() == "triton"
+
+        # Triton 3.8.0 on Windows: Triton enabled, Gluon + TMA + CUDA graphs all disabled
+        monkeypatch.setattr(triton_compat, "triton_version_str", lambda: "3.8.0")
+        monkeypatch.setattr(sys, "platform", "win32")
+        assert triton_compat.triton_enabled() is True
+        assert triton_compat.gluon_supported() is False
+        assert triton_compat.tma_descriptor_supported() is False
+        assert triton_compat.cuda_graphs_supported() is False
+
+        # Explicit pytorch backend disables Triton everywhere
+        triton_compat.set_backend("pytorch")
+        monkeypatch.setattr(sys, "platform", "linux")
+        assert triton_compat.triton_enabled() is False
+        assert triton_compat.gluon_supported() is False
+        assert triton_compat.cuda_graphs_supported() is False
+        assert triton_compat.active_cuda_backend() == "pytorch"
+
+        # Failed Triton probe in auto mode falls back cleanly to PyTorch
+        triton_compat.set_backend("auto")
+        monkeypatch.setattr(triton_compat, "_triton_probe_ok", False)
+        assert triton_compat.triton_enabled() is False
+        assert triton_compat.active_cuda_backend() == "pytorch"
+    finally:
+        triton_compat._backend = prev
+
+
+def test_auto_tile_size_scales_with_free_vram():
+    from obssplat.runtime.tiled import auto_tile_size, resolve_tile_plan
+
+    # CPU always uses default 448
+    assert auto_tile_size(720, 1280, 4, "cpu") == 448
+
+    # Generous free VRAM -> full 448 tile (portable Triton @ 24 GiB, Triton+Gluon @ 30 GiB)
+    assert (
+        auto_tile_size(720, 1280, 4, "cuda:0", triton_active=True, gluon_active=False, free_bytes=24 << 30)
+        == 448
+    )
+    assert (
+        auto_tile_size(720, 1280, 4, "cuda:0", triton_active=True, gluon_active=True, free_bytes=30 << 30)
+        == 448
+    )
+    # Mid-range 6-16 GiB free -> smaller tile automatically selected
+    t16 = auto_tile_size(720, 1280, 4, "cuda:0", triton_active=True, gluon_active=False, free_bytes=15 << 30)
+    t12 = auto_tile_size(720, 1280, 4, "cuda:0", triton_active=True, gluon_active=False, free_bytes=11 << 30)
+    t8 = auto_tile_size(720, 1280, 4, "cuda:0", triton_active=True, gluon_active=False, free_bytes=7 << 30)
+    assert 128 <= t8 <= t12 <= t16 <= 448
+    assert t8 < 448
+
+    # PyTorch fallback uses conservative or smaller tiles than portable Triton at same VRAM
+    t12_pt = auto_tile_size(720, 1280, 4, "cuda:0", triton_active=False, free_bytes=11 << 30)
+    assert 128 <= t12_pt <= t12
+
+    # Manual positive tile overrides auto; 0 / "auto" triggers auto-resolve
+    assert resolve_tile_plan(320, 720, 1280, 4, "cpu", overlap=32) == (320, 32)
+    assert resolve_tile_plan("auto", 720, 1280, 4, "cpu", overlap=32) == (448, 32)
+    assert resolve_tile_plan(0, 720, 1280, 4, "cpu", overlap=32) == (448, 32)

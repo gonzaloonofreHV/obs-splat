@@ -179,12 +179,13 @@ def launch_ui(
     weights: str | Path | None = None,
     device: str = "cuda",
     *,
+    backend: str = "auto",
     lora: str | Path | None = None,
     host: str = "0.0.0.0",
     port: int = 7860,
     share: bool = False,
 ) -> None:
     """Starts the Gradio Web Studio server."""
-    engine = StudioEngine(weights=weights, device=device, default_lora=lora)
+    engine = StudioEngine(weights=weights, device=device, default_lora=lora, backend=backend)
     demo = build_demo(engine)
     demo.queue().launch(server_name=host, server_port=int(port), share=bool(share))

@@ -15,7 +15,7 @@ from pathlib import Path
 
 import torch
 
-from obssplat.api import HALO, OVERLAP, TILE, load_model, upscale_stream, upscale_video
+from obssplat.api import HALO, OVERLAP, load_model, upscale_stream, upscale_video
 from obssplat.video_io import (
     _MP4_COPY_AUDIO_CODECS,
     VideoWriter,
@@ -165,7 +165,13 @@ def stitch_video_segments(
 def _segment_worker(task: dict) -> dict:
     plan: SegmentPlan = task["plan"]
     device = f"cuda:{plan.gpu_id}"
-    model = load_model(task["weights"], device=device, lora=task["lora"], lora_scale=task["lora_scale"])
+    model = load_model(
+        task["weights"],
+        device=device,
+        lora=task["lora"],
+        lora_scale=task["lora_scale"],
+        backend=task.get("backend", "auto"),
+    )
 
     in_path = Path(task["input_path"])
     seg_out = Path(task["seg_out"])
@@ -233,9 +239,10 @@ def upscale_video_multi_gpu(
     time_scale: int = 1,
     exposure: float | None = None,
     roi: tuple[int, int, int, int] | None = None,
-    tile: int = TILE,
+    tile: int | str = "auto",
     overlap: int = OVERLAP,
     halo: int = HALO,
+    backend: str = "auto",
     max_frames: int | None = None,
     crf: int = 14,
     codec: str = "h264",
@@ -259,7 +266,7 @@ def upscale_video_multi_gpu(
     write_dir = output_format == "png" or (output_format == "auto" and (out_p.is_dir() or out_p.suffix == ""))
     # Fall back cleanly to single-GPU streaming when clip is short, unknown length, PNG dir, or 1 GPU.
     if len(gpu_ids) <= 1 or write_dir or num_in is None or num_in <= 40:
-        model = load_model(weights, f"cuda:{gpu_ids[0]}", lora=lora, lora_scale=lora_scale)
+        model = load_model(weights, f"cuda:{gpu_ids[0]}", lora=lora, lora_scale=lora_scale, backend=backend)
         rep = upscale_video(
             model,
             in_p,
@@ -311,6 +318,7 @@ def upscale_video_multi_gpu(
                 "tile": tile,
                 "overlap": overlap,
                 "halo": halo,
+                "backend": backend,
                 "crf": crf,
                 "codec": codec,
                 "preset": preset,

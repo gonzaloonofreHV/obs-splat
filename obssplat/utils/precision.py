@@ -5,8 +5,10 @@ The NGC container sets ``TORCH_ALLOW_TF32_CUBLAS_OVERRIDE=1`` and cuDNN defaults
 backend is switched to IEEE explicitly; the global ``torch.backends.fp32_precision`` does not
 override the per-backend value set by the environment variable.
 
-Only the ``fp32_precision`` API is used. Never read or write the legacy ``allow_tf32`` flags:
-once the new API has been used, torch raises when the legacy cuDNN flag is read.
+On PyTorch 2.9+, only the ``fp32_precision`` API is used (never mixing it with legacy
+``allow_tf32`` flags, because torch raises when legacy flags are read after the new API is
+used). On PyTorch <= 2.8, which predates ``fp32_precision``, the legacy ``allow_tf32`` flags
+are cleared cleanly instead.
 """
 
 from __future__ import annotations
@@ -21,14 +23,32 @@ _BACKENDS = {
 }
 
 
+def _has_fp32_precision_api() -> bool:
+    return hasattr(torch.backends, "fp32_precision") and hasattr(torch.backends.cuda.matmul, "fp32_precision")
+
+
 def use_ieee_fp32() -> None:
     """Disables TF32 for float32 matmul and cuDNN conv / RNN in this process."""
-    for get in _BACKENDS.values():
-        get().fp32_precision = "ieee"
+    if _has_fp32_precision_api():
+        for get in _BACKENDS.values():
+            backend = get()
+            if hasattr(backend, "fp32_precision"):
+                backend.fp32_precision = "ieee"
+        return
+    # PyTorch <= 2.8 fallback (no fp32_precision API; never mixed with it).
+    if hasattr(torch.backends.cuda.matmul, "allow_tf32"):
+        torch.backends.cuda.matmul.allow_tf32 = False
+    if hasattr(torch.backends.cudnn, "allow_tf32"):
+        torch.backends.cudnn.allow_tf32 = False
 
 
 def fp32_settings() -> dict[str, str]:
-    return {name: str(get().fp32_precision) for name, get in _BACKENDS.items()}
+    if _has_fp32_precision_api():
+        return {name: str(getattr(get(), "fp32_precision", "n/a")) for name, get in _BACKENDS.items()}
+    return {
+        "cuda.matmul.allow_tf32": str(getattr(torch.backends.cuda.matmul, "allow_tf32", "n/a")),
+        "cudnn.allow_tf32": str(getattr(torch.backends.cudnn, "allow_tf32", "n/a")),
+    }
 
 
 def check_fp32(device: str | torch.device = "cuda", tol: float = 1e-5) -> dict[str, float]:

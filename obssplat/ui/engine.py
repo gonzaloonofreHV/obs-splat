@@ -32,9 +32,11 @@ class StudioEngine:
         device: str = "cuda",
         *,
         default_lora: str | Path | None = None,
+        backend: str = "auto",
     ):
         self.default_weights = str(weights) if weights is not None else None
         self.device = device
+        self.backend = backend
         self.default_lora = str(default_lora) if default_lora is not None else None
         self._lock = threading.Lock()
         self._cache_key: tuple | None = None
@@ -49,7 +51,7 @@ class StudioEngine:
     ):
         w = str(weights) if weights else self.default_weights
         lo = str(lora) if lora else self.default_lora
-        key = (w, lo, round(float(lora_scale), 6), self.device)
+        key = (w, lo, round(float(lora_scale), 6), self.device, self.backend)
         with self._lock:
             if self._model is not None and self._cache_key == key:
                 return self._model
@@ -57,7 +59,9 @@ class StudioEngine:
                 self._model = None
                 if self.device.startswith("cuda") and torch.cuda.is_available():
                     torch.cuda.empty_cache()
-            self._model = load_model(w, device=self.device, lora=lo, lora_scale=float(lora_scale))
+            self._model = load_model(
+                w, device=self.device, lora=lo, lora_scale=float(lora_scale), backend=self.backend
+            )
             self._cache_key = key
             return self._model
 

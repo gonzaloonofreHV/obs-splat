@@ -30,8 +30,10 @@ SCALES = (2, 4, 6, 8)
 TILE, OVERLAP, HALO = 448, 32, 16
 
 
-def configure_runtime(model: ObsSplat) -> None:
-    """The CUDA kernels and memory layout the released model was evaluated with (process-wide)."""
+def configure_runtime(model: ObsSplat, *, backend: str = "auto") -> None:
+    """Configure CUDA kernels and memory layout (process-wide) with Triton or Pure PyTorch fallback."""
+    import sys
+
     from obssplat.models import fusion
     from obssplat.models.decoders import scale_head
     from obssplat.models.encoders.rvrt import deform_attn, layers
@@ -39,13 +41,22 @@ def configure_runtime(model: ObsSplat) -> None:
     from obssplat.models.flow import raft
     from obssplat.models.motion import trajectory
     from obssplat.models.splat import ops as splat_ops
+    from obssplat.utils import triton_compat
+
+    triton_compat.set_backend(backend)
+    device = next(model.parameters()).device
+
+    # On Windows, verify triton-windows can compile a tiny kernel before committing to Triton.
+    if triton_compat.get_backend() == "auto" and sys.platform == "win32" and triton_compat.triton_installed():
+        triton_compat.probe_triton_cuda(device)
+
+    use_triton = triton_compat.triton_enabled()
 
     # The eager renderer accepts a variable-size final batch. Static-shape callers can
     # opt into padding, but duplicating targets wastes full splat and decoder passes.
     model.pad_render_chunks = False
     model.render_chunk = 64
     # Reserve most device memory for the encoded window, tile accumulator and workspaces.
-    device = next(model.parameters()).device
     props = torch.cuda.get_device_properties(device)
     model.render_byte_budget = props.total_memory // 4
     # The Ampere, Ada and Blackwell scale heads keep the FP32 MLP in registers. A smaller
@@ -60,30 +71,44 @@ def configure_runtime(model: ObsSplat) -> None:
     # The fused 192-channel decoder can amortize launches across larger batches.
     # Otherwise budget for three BF16 maps (skip, conv input and output) in L2.
     model.core_cache_tokens = 0
-    if capability in ((8, 0), (8, 6), (8, 9)) and model.cfg.decoder_width != 192:
+    if use_triton and capability in ((8, 0), (8, 6), (8, 9)) and model.cfg.decoder_width != 192:
         model.core_cache_tokens = getattr(props, "L2_cache_size", 0) // (3 * 2 * model.cfg.decoder_width)
     model.to(memory_format=torch.channels_last)
     for module in model.modules():
         if hasattr(module, "out_memory_format"):
             module.out_memory_format = torch.channels_last
-    layers.set_attention_impl("triton")
-    layers.set_fused_norm(True)
+
     layers.set_native_norms(False)
     layers.set_native_flow_warp(False)
-    splat_ops.set_impl("triton")
     trajectory.set_sample_impl("aten")
-    fusion.set_tokens_impl("triton")
     rvrt_model.set_batched_inputs(True)
-    rvrt_model.set_paired_warps(True)
     rvrt_model.set_bf16_attention_operands(False)
     raft.set_precision("bf16")
     raft.set_lookup_impl("aten")
     deform_attn.set_cpu_impl("reference")
     scale_head.set_cpu_impl("reference")
-    # Small windows are launch-bound: replay their recorded encode (inputs copied in per window).
-    from obssplat.runtime.graphs import EncodeGraphs
 
-    model._encode_graphs = EncodeGraphs()
+    if use_triton:
+        layers.set_attention_impl("triton")
+        layers.set_fused_norm(True)
+        splat_ops.set_impl("triton")
+        fusion.set_tokens_impl("triton")
+        rvrt_model.set_paired_warps(True)
+        if triton_compat.cuda_graphs_supported():
+            # Small windows are launch-bound: replay their recorded encode (inputs copied in per window).
+            from obssplat.runtime.graphs import EncodeGraphs
+
+            model._encode_graphs = EncodeGraphs()
+        else:
+            model._encode_graphs = None
+    else:
+        # Pure PyTorch CUDA path: zero Triton / Gluon / TMA / CUDA graph dependency.
+        layers.set_attention_impl("sdpa")
+        layers.set_fused_norm(False)
+        splat_ops.set_impl("reference")
+        fusion.set_tokens_impl("aten")
+        rvrt_model.set_paired_warps(False)
+        model._encode_graphs = None
 
 
 def configure_cpu_runtime(model: ObsSplat) -> None:
@@ -224,6 +249,7 @@ def load_model(
         | None
     ) = None,
     lora_scale: float = 1.0,
+    backend: str = "auto",
 ) -> ObsSplat:
     """The model of an ObsSplat weights file (``weights``, else ``$OBSSPLAT_WEIGHTS``), in eval mode on
     ``device``, with IEEE FP32 enforced (no TF32).
@@ -231,6 +257,9 @@ def load_model(
     Optional ``lora`` accepts one or more ``obssplat_lora`` adapter paths (``"path"``, ``"path:scale"``,
     or ``(path, scale)``). Adapters are algebraically merged into the FP32 ``state_dict`` *before*
     runtime kernel packing, preserving full native inference speed with zero overhead.
+    ``backend`` selects the CUDA execution path: ``"auto"`` (portable Triton, or Gluon on Linux
+    Triton >= 3.8, falling back to Pure PyTorch CUDA if Triton is unavailable), ``"triton"``, or
+    ``"pytorch"`` (zero Triton dependency).
     """
     path = resolve_weights(weights)
     device = torch.device(device)
@@ -247,7 +276,7 @@ def load_model(
     model.load_state_dict(state)
     model = model.to(device).eval().requires_grad_(False)
     if device.type == "cuda":
-        configure_runtime(model)
+        configure_runtime(model, backend=backend)
     elif device.type == "cpu":
         configure_cpu_runtime(model)
     return model
@@ -291,9 +320,12 @@ def quantize(x: torch.Tensor) -> torch.Tensor:
 def _output_frames(chunk: torch.Tensor) -> np.ndarray:
     """Float RGB frames ``[n, 3, H, W]`` → uint8 ``[n, H, W, 3]`` on the host (:func:`quantize`)."""
     if chunk.is_cuda and chunk.dtype == torch.float32:
-        from obssplat.runtime.quantize import host_rgb8
+        from obssplat.utils.triton_compat import triton_enabled
 
-        return host_rgb8(chunk).numpy()
+        if triton_enabled():
+            from obssplat.runtime.quantize import host_rgb8
+
+            return host_rgb8(chunk).numpy()
     if (
         chunk.device.type == "cpu"
         and chunk.dtype == torch.float32
@@ -361,7 +393,7 @@ def upscale(
     *,
     exposure: float | np.ndarray | torch.Tensor | None = None,
     roi: tuple[int, int, int, int] | None = None,
-    tile: int = TILE,
+    tile: int | str = "auto",
     overlap: int = OVERLAP,
     halo: int = HALO,
 ) -> Iterator[np.ndarray]:
@@ -370,8 +402,11 @@ def upscale(
     Yields uint8 RGB chunks ``[n, s·H, s·W, 3]`` in output order, (T − 1) · time_scale + 1 frames in
     all. ``exposure``: the fraction of the frame interval the shutter was open (one value or one per
     input frame); None if unknown. ``roi = (y0, x0, y1, x1)`` in input pixels renders only that
-    region. Frames larger than ``tile`` input pixels are processed in overlapping tiles.
+    region. ``tile="auto"`` (or ``0``) picks a VRAM-safe tile size automatically (up to 448 LR px);
+    pass a positive integer to override manually.
     """
+    from obssplat.utils.triton_compat import triton_enabled
+
     if scale not in SCALES:
         raise ValueError(f"scale must be one of {SCALES}, got {scale}")
     if time_scale < 1:
@@ -384,11 +419,10 @@ def upscale(
     else:
         chunks = tiled_video(model, lr, scale, time_scale, e, tile=tile, overlap=overlap, halo=halo)
     # Overlap PCIe output transfers with the next render batch.
-    if device.type == "cuda" and torch.cuda.get_device_capability(device) in (
-        (8, 0),
-        (8, 6),
-        (8, 9),
-        (12, 0),
+    if (
+        device.type == "cuda"
+        and triton_enabled()
+        and torch.cuda.get_device_capability(device) in ((8, 0), (8, 6), (8, 9), (12, 0))
     ):
         yield from _pipelined_frames(chunks, device)
     else:
@@ -404,7 +438,7 @@ def upscale_stream(
     *,
     exposure: float | np.ndarray | torch.Tensor | None = None,
     roi: tuple[int, int, int, int] | None = None,
-    tile: int = TILE,
+    tile: int | str = "auto",
     overlap: int = OVERLAP,
     halo: int = HALO,
     scene_cut: bool | str = "auto",
@@ -439,7 +473,7 @@ def upscale_video(
     *,
     exposure: float | np.ndarray | torch.Tensor | None = None,
     roi: tuple[int, int, int, int] | None = None,
-    tile: int = TILE,
+    tile: int | str = "auto",
     overlap: int = OVERLAP,
     halo: int = HALO,
     max_frames: int | None = None,

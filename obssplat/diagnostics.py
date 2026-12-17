@@ -35,18 +35,13 @@ def system_info(weights: str | Path | None = None, *, lora: str | Path | None = 
     """Collects non-mutating runtime, hardware, ISA, codec, and optional weights/LoRA metadata."""
     from obssplat import __version__
     from obssplat.cpu import ext as cpu_ext
+    from obssplat.utils import triton_compat
 
-    triton_spec = importlib.util.find_spec("triton")
-    triton_version: str | None = None
-    gluon_available = False
-    if triton_spec is not None:
-        try:
-            import triton
-
-            triton_version = getattr(triton, "__version__", None)
-            gluon_available = importlib.util.find_spec("triton.experimental.gluon") is not None
-        except Exception:
-            gluon_available = False
+    triton_avail = triton_compat.triton_installed()
+    triton_version = triton_compat.triton_version_str()
+    gluon_available, gluon_reason = triton_compat.gluon_status()
+    tma_available = triton_compat.tma_descriptor_supported()
+    cuda_graphs_available = triton_compat.cuda_graphs_supported()
 
     info: dict = {
         "obssplat_version": __version__,
@@ -56,9 +51,13 @@ def system_info(weights: str | Path | None = None, *, lora: str | Path | None = 
         "cpu_count": os.cpu_count() or 1,
         "torch": torch.__version__,
         "cuda_available": torch.cuda.is_available(),
-        "triton_available": triton_spec is not None,
+        "cuda_backend": triton_compat.active_cuda_backend(),
+        "triton_available": triton_avail,
         "triton_version": triton_version,
         "gluon_available": gluon_available,
+        "gluon_reason": gluon_reason,
+        "tma_available": tma_available,
+        "cuda_graphs_available": cuda_graphs_available,
         "tensorboard_available": importlib.util.find_spec("tensorboard") is not None,
         "wandb_available": importlib.util.find_spec("wandb") is not None,
         "ffmpeg_available": shutil.which("ffmpeg") is not None,
@@ -129,11 +128,13 @@ def system_info(weights: str | Path | None = None, *, lora: str | Path | None = 
 
 
 def format_system_info(info: dict) -> str:
-    triton_desc = "not installed"
+    triton_desc = "not installed (Pure PyTorch CUDA fallback)"
     if info["triton_available"]:
         ver = info.get("triton_version") or "installed"
-        gluon = "gluon=available" if info.get("gluon_available") else "gluon=unavailable (standard fallback)"
-        triton_desc = f"{ver} ({gluon})"
+        reason = info.get("gluon_reason") or (
+            "available" if info.get("gluon_available") else "unavailable (standard fallback)"
+        )
+        triton_desc = f"{ver} (gluon={reason}, backend={info.get('cuda_backend', 'triton')})"
     lines = [
         f"ObsSplat {info['obssplat_version']} | Python {info['python']} | PyTorch {info['torch']}",
         f"CPU:     {info['machine']} ({info['cpu_count']} logical cores) | backend={info['cpu_backend']}",
