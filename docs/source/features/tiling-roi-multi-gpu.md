@@ -6,20 +6,23 @@ The encoder holds a whole streaming window of frames in memory, so the memory a 
 
 | Situation | Use | Option |
 |---|---|---|
-| Frames longer than 448 input pixels on either side | Spatial tiling, applied automatically | `--tile 448 32 16` (default) |
-| The GPU runs out of memory on large frames | Smaller tiles | `--tile 256 32 16` |
+| Any resolution on 6 GB–96 GB GPUs | VRAM-aware auto-tiling (default) | `--tile auto` (default; ComfyUI `tile=0`) |
+| Force a specific tile size for speed or lower VRAM | Manual tile size | `--tile 256 32 16` |
+| 1080p → 4K (×2) or 1080p → 8K (×4) on 12–16 GB GPUs | Auto-tiling + automatic CPU RAM stitch canvas | `--tile auto` (stitches 8K in CPU RAM automatically) |
 | Only part of the frame matters, such as a license plate, a face or a sign, at a high scale | A region of interest | `--roi Y0 X0 Y1 X1` |
 | A long video and several GPUs | Segment parallelism | `--gpus 0,1` or `--gpus all` |
 | Many short videos and several GPUs | One process per GPU, each on its own folder | `--device cuda:N` |
 
 ## Spatial tiling
 
-A frame whose longer side is at most `SIZE` input pixels is processed in one pass. A larger frame is split into overlapping boxes; each box is encoded with extra context around it, rendered, and blended with its neighbors. `--tile SIZE OVERLAP HALO` (in Python, `tile=`, `overlap=` and `halo=`) sets the three sizes, all in input pixels:
+By default (`--tile auto`, or `tile="auto"` in Python, or `tile=0` in ComfyUI), ObsSplat queries live free GPU memory (`torch.cuda.mem_get_info`) and picks the largest safe LR tile from `(448, 384, 320, 256, 192, 128)` for the active CUDA backend (`triton+gluon`, portable `triton`, or `pytorch`), keeping headroom for render batches, output stitching, and shared processes like ComfyUI. On CPU or high-VRAM GPUs (24–32+ GiB free), `auto` resolves to `448`.
+
+A frame whose longer side is at most the resolved `SIZE` input pixels is processed in one pass. A larger frame is split into overlapping boxes; each box is encoded with extra context around it, rendered, and blended with its neighbors. `--tile SIZE [OVERLAP HALO]` (in Python, `tile=`, `overlap=` and `halo=`) sets the sizes in input pixels:
 
 | Parameter | Default | Meaning |
 |---|---|---|
-| `SIZE` (`tile`) | 448 | Edge of a box. Boxes start every `SIZE` − `OVERLAP` pixels; the last box in each direction is placed flush with the frame edge. |
-| `OVERLAP` (`overlap`) | 32 | Pixels shared by neighboring boxes. In the overlap, the two outputs are blended with linear ramps, and the weights of all boxes sum to one at every output pixel. Must satisfy 0 ≤ `OVERLAP` < `SIZE`. |
+| `SIZE` (`tile`) | `auto` (`448` on CPU / high-VRAM GPUs) | Edge of a box, or `auto` (`0` in ComfyUI) to scale automatically with free VRAM. Boxes start every `SIZE` − `OVERLAP` pixels; the last box in each direction is placed flush with the frame edge. |
+| `OVERLAP` (`overlap`) | 32 | Pixels shared by neighboring boxes. In the overlap, the two outputs are blended with linear ramps, and the weights of all boxes sum to one at every output pixel. Clamped automatically to ≤ 25% of `SIZE` in `auto` mode. |
 | `HALO` (`halo`) | 16 | Extra pixels of context read on every side of a box (clipped at the frame border). They are encoded with the box so that motion near its edge has context, and cut away after rendering. Must be at least 0. |
 
 For a 960×540 frame, the default gives 2 rows and 3 columns of boxes, and 256-pixel tiles give 15:
@@ -40,6 +43,29 @@ for tile in (448, 256):
 The columns of the default plan start at 0, 416 and 512: a stride of 448 − 32, with the last box moved to end at 960.
 
 Tiling works inside the streaming windows: for every window, each box is encoded with its halo and its output frames are rendered, and the outputs are accumulated at the full output size in FP32 and normalized by the blend weights. Boxes whose halo-extended regions coincide share one encode. The encoder's memory is therefore set by the tile and halo size rather than by the frame size; the accumulated output frames are full size. Long videos still stream in constant memory.
+
+### VRAM requirements by tile size and backend
+
+Peak GPU memory is bounded by the tile patch (`(tile + 2·halo)²`) over a 20-frame sliding window, not by the total length of the video. Measured peak allocated / reserved VRAM across all three CUDA backends for a full 20-frame window encode + render (including ×8):
+
+| Tile (`halo=16` patch) | Recommended GPU VRAM | `triton+gluon` (alloc / res) | Portable `triton` (alloc / res) | Pure `pytorch` CUDA (alloc / res) |
+|---|---|---:|---:|---:|
+| `128` (`160×160`) | 6 GB+ | 1.70 / 2.02 GiB | 1.13 / 2.08 GiB | 1.72 / 2.67 GiB |
+| `192` (`224×224`) | 8 GB+ | 3.25 / 3.96 GiB | 2.10 / 3.44 GiB | 3.09 / 4.91 GiB |
+| `256` (`288×288`) | 12–16 GB+ | 5.31 / 6.60 GiB | 3.41 / 5.43 GiB | 4.89 / 7.67 GiB |
+| `320` (`352×352`) | 16–24 GB+ | 7.90 / 9.85 GiB | 5.05 / 8.15 GiB | 7.16 / 11.62 GiB |
+| `384` (`416×416`) | 24 GB+ | 11.00 / 14.24 GiB | 7.01 / 11.69 GiB | 9.87 / 16.10 GiB |
+| `448` (`480×480`) | 24–32 GB+ | 14.61 / 19.50 GiB | 9.30 / 15.66 GiB | 13.03 / 21.87 GiB |
+
+### 4K and 8K tiled workflows (automatic CPU RAM stitching)
+
+When a full-frame FP32 stitch canvas would exceed 1/8 of live free GPU VRAM or 256 MiB per frame (for example, 8K `7680×4320` is ~380 MiB per FP32 frame), ObsSplat automatically allocates the stitch canvas in CPU RAM while keeping all encoding and rendering on the GPU. End-to-end tiled measurements under a 16 GB-class render budget (`tile=256`):
+
+| Workload | Stitch canvas | Portable `triton` (alloc / res) | Pure `pytorch` CUDA (alloc / res) |
+|---|---|---:|---:|
+| 720p → 1440p (`×2`, `t=2`) | GPU | 4.31 / 11.24 GiB | 5.04 / 11.24 GiB |
+| 1080p → 4K (`×2`, `t=1`) | GPU | 4.71 / 11.41 GiB | 5.44 / 11.86 GiB |
+| 1080p → 8K (`×4`, `t=1`) | CPU RAM (auto) | 2.73 / 7.87 GiB | 3.35 / 5.21 GiB |
 
 ### Memory, speed and output
 

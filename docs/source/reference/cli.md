@@ -78,6 +78,10 @@ If neither is set or present, the command fails with `` no weights file given: p
 | `OBSSPLAT_CACHE_DIR` | Weights resolution, `download` | Cache directory of the default weights file |
 | `XDG_CACHE_HOME` | Weights resolution, `download` | Base of the cache directory (`$XDG_CACHE_HOME/obssplat`) when `OBSSPLAT_CACHE_DIR` is not set |
 | `OBSSPLAT_WEIGHTS_URL` | `download` | Download URL used when `--url` is not given |
+| `OBSSPLAT_BACKEND` | GPU inference | CUDA backend: `auto` (default), `triton`, or `pytorch` (Pure PyTorch CUDA, zero Triton) |
+| `OBSSPLAT_GLUON` | GPU kernels | `0` disables Gluon kernels (already off automatically on Windows and Triton < 3.8) |
+| `OBSSPLAT_TMA` | GPU kernels | `0` disables TMA descriptors (already off automatically on Windows and Triton < 3.8) |
+| `OBSSPLAT_CUDA_GRAPHS` | GPU encode | `0` disables encode CUDA graph capture (already off automatically on Windows and Pure PyTorch) |
 | `TORCH_NUM_THREADS`, `OMP_NUM_THREADS` | Any model on `--device cpu` | Number of PyTorch CPU threads. `TORCH_NUM_THREADS` takes precedence; only a positive integer is applied. |
 | `TORCH_EXTENSIONS_DIR` | Any model on `--device cpu` | PyTorch's cache for the C++ CPU extension, which is compiled on first use (see [CPU Kernels](/architecture/cpu-kernels)) |
 | `WORLD_SIZE`, `RANK`, `LOCAL_RANK` | `finetune` | Set by `torchrun`. `WORLD_SIZE` greater than 1 starts distributed data-parallel training (NCCL on CUDA, Gloo otherwise); each process uses `cuda:$LOCAL_RANK`. |
@@ -129,7 +133,7 @@ At a cut, the `time_scale` − 1 frames that fall between the two shots repeat t
 
 | Option | Type | Default | Meaning |
 |---|---|---|---|
-| `--tile SIZE OVERLAP HALO` | 3 ints, input pixels | `448 32 16` | Frames whose longer side is at most `SIZE` run as one tile. Larger frames are split into `SIZE` tiles that overlap by `OVERLAP` and are blended with linear ramps; each tile is encoded with `HALO` extra pixels of context on every side. |
+| `--tile SIZE [OVERLAP HALO]` | `auto` or 1–3 ints, input pixels | `auto` (`overlap=32`, `halo=16`) | `auto` picks the largest tile in `(448, 384, 320, 256, 192, 128)` that fits live free GPU VRAM (448 on CPU and high-VRAM GPUs). Frames whose longer side is at most `SIZE` run as one tile; larger frames are tiled with `OVERLAP` blending and `HALO` context. |
 | `--roi Y0 X0 Y1 X1` | 4 ints, input pixels | full frame | Render only the box rows `Y0`–`Y1`, columns `X0`–`X1` (end exclusive), with `HALO` pixels of context. The output is (`Y1` − `Y0`) · `scale` by (`X1` − `X0`) · `scale`. |
 
 See [Tiling, ROI & Multi-GPU](/features/tiling-roi-multi-gpu).
@@ -161,6 +165,7 @@ Audio is kept only when the input is a video file with an audio stream and the o
 | Option | Type | Default | Meaning |
 |---|---|---|---|
 | `--device` | string | `cuda` | PyTorch device: `cuda`, `cuda:1`, `cpu` |
+| `--backend` | `auto`, `triton`, `pytorch` | `auto` | CUDA execution backend: `auto` uses Triton when available and healthy (falling back cleanly to Pure PyTorch CUDA on Windows if Triton fails), `triton` forces Triton, and `pytorch` runs Pure PyTorch CUDA without Triton. |
 | `--gpus` | `0,1,…` or `all` | not set | Split the video into one segment per listed GPU and run them in parallel. `--device` is then ignored. |
 
 With `--gpus`, each GPU process decodes four extra input frames on each side of its segment, keeps only the output frames it owns, and the segments are joined with FFmpeg's concat demuxer without re-encoding; the audio is added in the same step. The command runs on the first listed GPU alone when only one GPU is given, the output is a PNG directory, the frame count of the input is unknown, or the input has 40 frames or fewer. No progress line is printed in this mode.

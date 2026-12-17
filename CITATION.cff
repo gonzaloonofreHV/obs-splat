@@ -2,8 +2,8 @@ cff-version: 1.2.0
 message: "If you use ObsSplat, please cite it using this metadata."
 title: "ObsSplat: continuous space-time video super-resolution for real-world footage"
 type: software
-version: 0.1.0
-date-released: "2026-12-16"
+version: 0.1.1
+date-released: "2026-12-17"
 license: Apache-2.0
 repository-code: "https://github.com/latrixlabs/obs-splat"
 url: "https://docs.latrixlabs.com/obssplat/"

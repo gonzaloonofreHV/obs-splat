@@ -7,6 +7,62 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-17
+
+### Added
+- **Windows and Triton 3.6/3.7 compatibility layer (`obssplat/utils/triton_compat.py`).**
+  - Automatic detection and gating of Triton versions below `3.8.0` and Windows (`triton-windows`):
+    disables Linux/3.8-only Gluon kernels, TMA descriptors, and Windows-unsafe CUDA graphs
+    automatically while keeping fast portable Triton kernels active.
+  - On Windows (`backend="auto"`), runs a cached ~1 ms Triton CUDA smoke probe on first use and
+    automatically falls back to the Pure PyTorch CUDA backend if `libtriton` fails to compile.
+  - Explicit CUDA backend selection (`auto`, `triton`, `pytorch`) via `load_model(..., backend=...)`,
+    CLI `--backend`, ComfyUI Loader `backend` dropdown, and `OBSSPLAT_BACKEND` (plus optional
+    `OBSSPLAT_GLUON`, `OBSSPLAT_TMA`, and `OBSSPLAT_CUDA_GRAPHS` overrides).
+- **VRAM-aware auto-tiling (`tile="auto"` / ComfyUI `tile=0`) and 4K/8K CPU canvas stitching.**
+  - Automatically selects the largest safe tile size (`448 → 384 → 320 → 256 → 192 → 128`) from
+    live free GPU VRAM and active backend (`triton+gluon`, portable `triton`, or `pytorch`).
+  - Automatically stitches ultra-high-resolution outputs (such as 1080p → 8K ×4) in CPU RAM when
+    the FP32 stitch canvas would crowd GPU VRAM, enabling 1080p → 4K and 1080p → 8K workflows on
+    12–16 GB GPUs without GPU OOM.
+- **Drag-and-drop ComfyUI workflows (`integrations/comfyui/workflows/`).**
+  - `obssplat_video_upscale_core.json` (100% built-in ComfyUI core nodes, zero extra packs).
+  - `obssplat_video_upscale_vhs.json` (VideoHelperSuite load/combine pipeline).
+  - `obssplat_roi_zoom_vhs.json` (×8 region-of-interest zoom pipeline).
+- **ComfyUI node pack upgrades (`integrations/comfyui/nodes.py`).**
+  - Native `comfy.model_management` integration (`unload_all_models`, `soft_empty_cache`, cancel
+    checks), live `comfy.utils.ProgressBar` updates, `ComfyUI/models/obssplat/` lookup via
+    `folder_paths`, optional `auto_download`, `offload_to_cpu` (clears encode graphs and moves
+    weights to CPU after execution), `backend` selector, and `tile=0` (`Auto VRAM`).
+- **PyTorch ≤ 2.8 precision & matmul compatibility.**
+  - Clean fallback to legacy `allow_tf32 = False` when `torch.backends.fp32_precision` is absent
+    (never mixed on PyTorch 2.9+), and PyTorch < 2.10 fallback for `torch.mm(..., out_dtype=...)`
+    in IART alignment.
+- Enhanced `obssplat info` diagnostics reporting active `cuda_backend`, `gluon_reason`,
+  `tma_available`, and `cuda_graphs_available`.
+
+### Fixed
+- **Triton 3.6/3.7 and `triton-windows` kernel compilation errors across all `@triton.jit` kernels.**
+  - Unpacked all tuple `tl.constexpr` stride subscripts (eliminating `'constexpr' object is not
+    subscriptable` errors in `flow/upsampling.py`, `motion/convolutions.py`, `motion/source_maps.py`,
+    `rvrt/branch_flows.py`, `rvrt/shallow_input.py`, `decoders/implicit_scale.py`,
+    `decoders/affine_scale.py`, `decoders/scale_tile.py`, and `motion/head_sm120.py`).
+  - Removed host `triton.next_power_of_2` / `triton.cdiv` calls and non-portable `tl.clamp` inside
+    `@triton.jit` kernels (`splat/kernels.py`, `splat/token_blur.py`, `fusion_pair.py`,
+    `encoders/iart_triton.py`).
+  - Fixed sub-kernel `BACK` constexpr compilation crash in `motion/packed.py` by launching the
+    top-level directional kernel cleanly for forward and backward passes.
+- **High VRAM spikes on Triton < 3.8, Windows, and Pure PyTorch CUDA fallback.**
+  - Added memory-efficient per-clip BF16 RVRT `shallow_features`, `propagate`, and `reconstruction`
+    when the Gluon plane bank is unavailable, cutting 20-frame 480×480 encode peak allocated VRAM
+    from 41.03 GiB down to 9.30 GiB (portable Triton) and 13.03 GiB (Pure PyTorch CUDA).
+  - Replaced full-frame `grid_sample` / attention materialization in `rvrt/deform_attn.py`,
+    `encoders/iart_align.py`, and `decoders/scale_head.py` with row-chunked no-grad CUDA paths and
+    in-place `scatter_add_` in `splat/reference.py` (cutting Pure PyTorch ×8 VRAM from 8.75 GiB to
+    1.78 GiB while preserving > 57 dB PSNR parity with `triton+gluon`).
+  - Guarded `EncodeGraphs` capture against low free VRAM headroom and Windows platforms, preventing
+    `cudaMalloc` crashes inside shared ComfyUI sessions.
+
 ## [0.1.0] - 2026-12-16
 
 ### Added

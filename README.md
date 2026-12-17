@@ -142,7 +142,7 @@ pip install obs-splat
 obssplat download
 ```
 
-Install a CUDA or CPU build of PyTorch and torchvision first, and keep `ffmpeg` on `PATH` (Linux, Python 3.10+). One wheel covers NVIDIA GPUs and CPUs and selects its backend at runtime — run `obssplat info` to inspect the active kernels. See [Installation](https://docs.latrixlabs.com/obssplat/installation/install) for optional extras (`eval`, `hub`, `logging`, `ui`, `all`) and Docker images.
+Install a CUDA or CPU build of PyTorch and torchvision first, and keep `ffmpeg` on `PATH` (Linux or Windows, Python 3.10+). One wheel covers NVIDIA GPUs and CPUs and selects its backend at runtime — Triton with Gluon on Linux Triton 3.8+, portable Triton on Triton 3.6/3.7 and Windows (`triton-windows`), or Pure PyTorch CUDA (`--backend pytorch`) with zero Triton dependency. Run `obssplat info` to inspect the active kernels. See [Installation](https://docs.latrixlabs.com/obssplat/installation/install) for optional extras (`eval`, `hub`, `logging`, `ui`, `all`) and Docker images.
 
 ## Usage
 
@@ -170,7 +170,7 @@ obssplat prepare -i ./raw_videos -o ./my_dataset --max-height 720
 obssplat finetune --data ./my_dataset -o ./runs/my_lora --lora --steps 3000
 ```
 
-See the [Quick Start](https://docs.latrixlabs.com/obssplat/quick-start-guide), [Fine-Tuning Guide](https://docs.latrixlabs.com/obssplat/finetuning/guide), [Web Studio & ComfyUI](https://docs.latrixlabs.com/obssplat/features/web-studio-and-comfyui) (`apps/`, `integrations/comfyui/`), and [CLI Reference](https://docs.latrixlabs.com/obssplat/reference/cli).
+See the [Quick Start](https://docs.latrixlabs.com/obssplat/quick-start-guide), [Fine-Tuning Guide](https://docs.latrixlabs.com/obssplat/finetuning/guide), [Web Studio & ComfyUI](https://docs.latrixlabs.com/obssplat/features/web-studio-and-comfyui) (`apps/`, `integrations/comfyui/` with ready-to-import workflows), and [CLI Reference](https://docs.latrixlabs.com/obssplat/reference/cli).
 
 ## Citation
 
@@ -179,7 +179,7 @@ See the [Quick Start](https://docs.latrixlabs.com/obssplat/quick-start-guide), [
   author  = {K{\"u}lt{\"u}r, Hamza Yi{\u{g}}it and Sat{\i}lm{\i}{\c{s}}, Talha and G{\"u}ler, {\.I}smail},
   title   = {{ObsSplat}: continuous space-time video super-resolution for real-world footage},
   year    = {2026},
-  version = {0.1.0},
+  version = {0.1.1},
   url     = {https://github.com/latrixlabs/obs-splat}
 }
 ```

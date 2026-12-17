@@ -91,54 +91,74 @@ Unlike `obssplat ui`, the entrypoint falls back to the CPU when no GPU is presen
 
 ## ComfyUI
 
-The repository's `integrations/comfyui/` directory is a ComfyUI custom node package. It is not part of the wheel, so install it from a checkout:
+The repository's `integrations/comfyui/` directory is a ComfyUI custom node package with **Linux and Windows Portable** support, automatic VRAM-aware tiling, native ComfyUI progress bar and cancel support, automatic CPU offloading, and three drag-and-drop workflows.
 
-1. Install `obs-splat` (and PyTorch, if ComfyUI's environment does not have it already) in the Python environment that runs ComfyUI:
+### Installation (Linux & Windows Portable)
+
+1. Install `obs-splat>=0.1.1` into ComfyUI's Python environment (no Triton or PyTorch upgrade required — works with Triton 3.6/3.7, `triton-windows`, or Pure PyTorch CUDA):
 
    ```bash
-   pip install obs-splat
+   # Linux / standard venv ComfyUI:
+   pip install -U obs-splat
+
+   # Windows ComfyUI Portable (run from the ComfyUI_windows_portable folder):
+   .\python_embeded\python.exe -m pip install -U obs-splat
    ```
 
-2. Link or copy the node directory into ComfyUI's `custom_nodes`:
+2. Link or copy `integrations/comfyui` into ComfyUI's `custom_nodes` directory:
 
    ```bash
    git clone https://github.com/latrixlabs/obs-splat.git
+   # Linux:
    ln -s "$PWD/obs-splat/integrations/comfyui" /path/to/ComfyUI/custom_nodes/ComfyUI-ObsSplat
+   # Windows PowerShell:
+   Copy-Item -Recurse obs-splat\integrations\comfyui C:\ComfyUI_windows_portable\ComfyUI\custom_nodes\ComfyUI-ObsSplat
    ```
 
-3. Restart ComfyUI. The nodes appear under the category `video/ObsSplat`.
+3. Restart ComfyUI. The nodes appear under `video/ObsSplat`. With `auto_download=True` (default), `obssplat.safetensors` (77.2 MiB, SHA-256 verified) downloads automatically on first use — or place it manually in `ComfyUI/models/obssplat/obssplat.safetensors`.
+
+### Ready-to-Import Workflows
+
+Drag any JSON file from [`integrations/comfyui/workflows/`](https://github.com/latrixlabs/obs-splat/tree/main/integrations/comfyui/workflows) straight onto the ComfyUI canvas:
+
+| Workflow | Required packs | What it does |
+|---|---|---|
+| `obssplat_video_upscale_core.json` | **None** (100% built-in ComfyUI core nodes) | `LoadVideo` → `GetVideoComponents` → `ObsSplatLoader` → `ObsSplatUpscale` (×2 space, ×2 time, Auto VRAM tile) → `CreateVideo` → `SaveVideo` |
+| `obssplat_video_upscale_vhs.json` | [VideoHelperSuite](https://github.com/Kosinkadink/ComfyUI-VideoHelperSuite) | `VHS_LoadVideo` → `ObsSplatUpscale` (×4 space, ×2 time, Auto VRAM tile) → `VHS_VideoCombine` |
+| `obssplat_roi_zoom_vhs.json` | [VideoHelperSuite](https://github.com/Kosinkadink/ComfyUI-VideoHelperSuite) | `VHS_LoadVideo` → `ObsSplatUpscaleROI` (×8 zoom on a crop) → `VHS_VideoCombine` |
 
 ### Nodes
 
 | Node (class) | Inputs | Outputs |
 |---|---|---|
-| ObsSplat Load Model (+ LoRA) (`ObsSplatLoader`) | `weights_path`, `device`; optional `lora_path`, `lora_scale` | `model` (`OBSSPLAT_MODEL`) |
+| ObsSplat Load Model (+ LoRA) (`ObsSplatLoader`) | `weights_path`, `device`, `backend`; optional `lora_path`, `lora_scale`, `auto_download`, `offload_to_cpu` | `model` (`OBSSPLAT_MODEL`) |
 | ObsSplat Video Upscale (`ObsSplatUpscale`) | `model`, `images`, `scale`, `time_scale`; optional `exposure`, `scene_cut`, `tile`, `overlap`, `halo` | `images` (`IMAGE`), `frame_count` (`INT`) |
-| ObsSplat ROI Zoom Upscale (`ObsSplatUpscaleROI`) | `model`, `images`, `scale`, `time_scale`, `y0`, `x0`, `y1`, `x1`; optional `halo` | `images` (`IMAGE`), `frame_count` (`INT`) |
+| ObsSplat ROI Zoom Upscale (`ObsSplatUpscaleROI`) | `model`, `images`, `scale`, `time_scale`, `y0`, `x0`, `y1`, `x1`; optional `halo`, `tile`, `overlap` | `images` (`IMAGE`), `frame_count` (`INT`) |
 
-| Input | Node | Type | Default | Range |
+| Input | Node | Type | Default | Range / Meaning |
 |---|---|---|---|---|
-| `weights_path` | Loader | string | `obssplat.safetensors` | A path, relative to ComfyUI's working directory. Empty: `$OBSSPLAT_WEIGHTS`, then the cache. |
+| `weights_path` | Loader | string | `obssplat.safetensors` | Path, or `ComfyUI/models/obssplat/<name>`, or `$OBSSPLAT_WEIGHTS`, or cache. |
 | `device` | Loader | choice | `cuda` | `cuda`, `cpu` |
+| `backend` | Loader | choice | `auto` | `auto` (Triton if healthy, else Pure PyTorch CUDA), `triton`, `pytorch` (zero Triton) |
 | `lora_path` | Loader | string | empty | A `.lora.safetensors` adapter, merged at load time |
 | `lora_scale` | Loader | float | 1.0 | 0 to 2, step 0.05 |
+| `auto_download` | Loader | bool | `True` | Automatically download verified weights (77.2 MiB) when missing |
+| `offload_to_cpu` | Loader | bool | `True` | Offload weights to CPU and clear CUDA cache/graphs after each run so upstream diffusion models (Wan / LTX / Hunyuan) reclaim VRAM cleanly |
 | `scale` | Upscale, ROI | choice | 4 (Upscale), 8 (ROI) | 2, 4, 6, 8 |
 | `time_scale` | Upscale, ROI | int | 1 | 1 to 8 |
 | `exposure` | Upscale | float | 0.0 | 0 to 1, step 0.05. 0 means unknown. |
 | `scene_cut` | Upscale | choice | `auto` | `auto`, `on`, `off` |
-| `tile` | Upscale | int | 448 | 64 to 2048, step 16 |
-| `overlap` | Upscale | int | 32 | 0 to 256, step 8 |
+| `tile` | Upscale, ROI | int | `0` | `0` = Auto VRAM (picks `128`–`448` from live free VRAM); `64`–`2048` (step 16) sets manual tile size |
+| `overlap` | Upscale, ROI | int | 32 | 0 to 256, step 8 |
 | `halo` | Upscale, ROI | int | 16 | 0 to 128, step 4 |
 | `y0`, `x0`, `y1`, `x1` | ROI | int | 0, 0, 128, 128 | 0 to 8192 (`y1`, `x1` from 1); input pixels, end exclusive |
 
-The ROI node uses unknown exposure, automatic scene cuts and the default tile size and overlap.
+### Behavior, VRAM & Video Length
 
-### Behavior
-
-- **Frames in and out.** A ComfyUI `IMAGE` batch is a float tensor `[T, H, W, C]` in $[0, 1]$. The nodes round it to 8-bit RGB (an alpha channel is dropped), upscale it with `upscale_stream`, and return a float `IMAGE` batch of the output frames, $(T - 1) \cdot r + 1$ of them, with `frame_count` as an integer.
-- **Memory.** ComfyUI passes whole batches between nodes, so the output frames are held in memory as float32: $N \cdot sH \cdot sW \cdot 3 \cdot 4$ bytes, about 1.1 GB for 99 frames of 1280×720. For long videos, use the CLI, which streams.
-- **Frame rate.** An `IMAGE` batch carries no frame rate. When the batch is written as a video, set the rate to the input rate times `time_scale`.
-- **Model cache.** The loader keeps every model it has loaded, one per combination of weights path, device, adapter and strength, for the life of the ComfyUI process. A second loader with the same settings returns the same model without loading it again.
+- **VRAM management.** Before encoding, the node asks `comfy.model_management.unload_all_models()` and `soft_empty_cache()` to release VRAM held by upstream video generators (Wan, LTX, Hunyuan, etc.), then resolves `tile=0` from live free VRAM. With `offload_to_cpu=True`, it moves ObsSplat's 77.2 MiB weights back to CPU and clears encode graphs in a `finally:` block.
+- **Progress & cancellation.** Streams output frames one chunk at a time, updating ComfyUI's progress bar (`comfy.utils.ProgressBar`) and checking `throw_exception_if_processing_interrupted()` so you can cancel cleanly mid-video.
+- **Video length & system RAM.** Model GPU VRAM stays **constant regardless of video length** (20-frame sliding window), starting at ~3.5–4.5 GB on 8 GB GPUs (`tile=192`) and ~6–8 GB on 12–16 GB GPUs (`tile=256`). Inside ComfyUI, maximum clip length is bounded by **host RAM** because ComfyUI passes full `IMAGE` tensors (`float32`, $N \cdot sH \cdot sW \cdot 3 \cdot 4$ bytes: e.g., ~1.1 GB RAM per 100 frames at 720p, or ~2.4 GB per 100 frames at 1080p). For hour-long or 4K/8K videos, use `obssplat upscale` on the CLI, which streams directly to FFmpeg with constant RAM and VRAM.
+- **Frame rate.** An `IMAGE` batch carries no frame rate. Set your output video node (`CreateVideo` / `VHS_VideoCombine`) frame rate to `input_fps * time_scale`.
 
 The nodes are plain Python classes, so they can be called directly, as ComfyUI calls them:
 

@@ -6,11 +6,11 @@ ObsSplat is one pure-Python package, `obs-splat` on PyPI, that runs on NVIDIA GP
 
 | Component | Requirement | Notes |
 |---|---|---|
-| Operating system | Linux | Linux on `x86_64` or `aarch64` |
+| Operating system | Linux or Windows | Linux (`x86_64`, `aarch64`) and Windows (`x86_64`) |
 | Python | 3.10 or later | 3.10 to 3.13 are listed in the package metadata |
-| PyTorch and torchvision | PyTorch 2.9 or later, CUDA or CPU build, installed first | Not a dependency of `obs-splat`; see [Install PyTorch first](#install-pytorch-first). `load_model` sets IEEE FP32 through the `fp32_precision` backend API, which PyTorch 2.8 and earlier do not have. torchvision provides the RAFT architecture. |
-| GPU (optional) | Any CUDA GPU supported by your PyTorch build | Native kernels for Hopper (`sm_90a`), Blackwell (`sm_120`), Ada Lovelace (`sm_89`) and Ampere (`sm_80`, `sm_86`); portable Triton and PyTorch kernels on other CUDA GPUs |
-| Triton | For GPU inference | Ships with the Linux CUDA builds of PyTorch. Gluon is optional; see [Triton and Gluon](#triton-and-gluon). |
+| PyTorch and torchvision | PyTorch 2.7 or later, CUDA or CPU build, installed first | Not a dependency of `obs-splat`; see [Install PyTorch first](#install-pytorch-first). On PyTorch 2.9+, `load_model` uses `fp32_precision = "ieee"`; on PyTorch 2.8 and earlier it clears the legacy `allow_tf32` flags instead. torchvision provides the RAFT architecture. |
+| GPU (optional) | Any CUDA GPU supported by your PyTorch build | Native Gluon kernels on Linux Triton 3.8+ for Hopper (`sm_90a`), Blackwell (`sm_120`), Ada Lovelace (`sm_89`) and Ampere (`sm_80`, `sm_86`); portable Triton kernels on Triton 3.6/3.7 and Windows (`triton-windows`); Pure PyTorch CUDA fallback (`--backend pytorch`) when Triton is absent or disabled |
+| Triton (optional on CUDA) | Ships with Linux CUDA PyTorch; `triton-windows` optional on Windows | Works with Triton 3.6, 3.7, 3.8+, and `triton-windows`. Without Triton (or with `--backend pytorch`), CUDA runs Pure PyTorch kernels automatically. See [Triton, Windows and Pure PyTorch CUDA](#triton-and-gluon). |
 | FFmpeg | `ffmpeg` and `ffprobe` on `PATH` | Needed for video files. HDR10 / HLG tone mapping needs the `zscale` filter (FFmpeg built with zimg). Each output codec needs its encoder: `libx264`, `libx265`, `libsvtav1`, `prores_ks` or an NVENC encoder. |
 | C++ compiler (CPU inference) | `g++` with C++20 and `ninja` | Compiles the CPU kernels on first use |
 | Disk | 77.2 MiB for the weights | Plus the Triton and PyTorch extension caches |
@@ -196,6 +196,10 @@ To check a copy by hand, compare `sha256sum obssplat.safetensors` with the diges
 | `OBSSPLAT_CACHE_DIR` | Cache directory for the default weights file |
 | `XDG_CACHE_HOME` | When `OBSSPLAT_CACHE_DIR` is not set, the cache directory is `$XDG_CACHE_HOME/obssplat` |
 | `OBSSPLAT_WEIGHTS_URL` | Download URL used by `obssplat download` when `--url` is not given |
+| `OBSSPLAT_BACKEND` | Default CUDA backend: `auto` (default), `triton`, or `pytorch` (Pure PyTorch CUDA, no Triton required) |
+| `OBSSPLAT_GLUON` | Set `0` to disable Gluon kernels (already disabled automatically on Windows and Triton < 3.8) |
+| `OBSSPLAT_TMA` | Set `0` to disable Triton TMA descriptors (already disabled automatically on Windows and Triton < 3.8) |
+| `OBSSPLAT_CUDA_GRAPHS` | Set `0` to disable encode CUDA graph capture (already disabled automatically on Windows and Pure PyTorch) |
 
 Without either cache variable the cache directory is `~/.cache/obssplat`. `obssplat upscale`, `obssplat ui`, `obssplat merge-lora` and `obssplat.load_model()` use the first of: the explicit weights argument, `$OBSSPLAT_WEIGHTS`, and `obssplat.safetensors` in the cache directory. When none exists they stop with:
 
@@ -216,13 +220,17 @@ On a CUDA device, `load_model` selects kernels by compute capability:
 | 8.6 (Ampere: RTX 3090, A40, RTX A6000, RTX 3080, A10) | `ampere_sm86` | Gluon `cp.async` + `mma_v2` (wide 128-row FiLM `K=32`), unbanded set fusion, overlapping window sharing, shared CUDA graph pool |
 | Any other | `cuda_sm<NN>` | Portable Triton and PyTorch |
 
-Gluon is Triton's lower-level kernel language, in the `triton.experimental.gluon` module. Not every Triton build includes it, or all of its architecture modules, so every Gluon import is guarded: when it fails, the kernel falls back to a standard Triton or PyTorch implementation of the same function. `obssplat info` shows which case applies:
+Gluon is Triton's lower-level kernel language, in the `triton.experimental.gluon` module. ObsSplat enables Gluon and TMA descriptors automatically on **Linux with Triton 3.8.0 or later**. On **Triton 3.6 / 3.7** (such as standard PyTorch wheels and Hugging Face ZeroGPU) and on **Windows (`triton-windows`)**, ObsSplat automatically disables Gluon and TMA and runs portable Triton kernels with identical IEEE FP32 geometry (> 57 dB PSNR parity with `triton+gluon`).
+
+On **Windows** with `backend="auto"` (the default), ObsSplat runs a ~1 ms Triton CUDA smoke probe before the first GPU pass. If `triton-windows` is not installed or fails to compile, ObsSplat falls back cleanly to the **Pure PyTorch CUDA** backend (`--backend pytorch` / `OBSSPLAT_BACKEND=pytorch`) without crashing the process. You can also select the Pure PyTorch CUDA backend explicitly at any time — no Triton upgrade or reinstall is ever required.
+
+`obssplat info` shows the active CUDA backend and Triton/Gluon status:
 
 ```text
-Triton:  3.8.0 (gluon=available)
+Triton:  3.8.0 (gluon=available, backend=triton+gluon)
 ```
 
-The NGC PyTorch 26.10 container ships Triton 3.8.0 with Gluon, which is why the CUDA Dockerfile documents it as the base image for the fastest kernels. With `gluon=unavailable (standard fallback)`, ObsSplat runs on the same GPUs with the standard kernels instead.
+With Triton 3.6/3.7 or Windows, `obssplat info` reports `backend=triton` (portable Triton) or `backend=pytorch` (Pure PyTorch CUDA).
 
 Nothing is compiled at import. Triton compiles each kernel the first time it runs in a new configuration, such as a new input size, and caches the result on disk (by default in `~/.triton/cache`; `TRITON_CACHE_DIR` moves it). The first run on a new input size is therefore slower: on a GH200, the [Quick Start](/quick-start-guide#upscale-a-video) example took 47.6 s with an empty Triton cache and 2.7 s on the next run.
 

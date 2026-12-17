@@ -13,7 +13,13 @@ The CUDA kernels of ObsSplat are written in Triton and in Gluon, Triton's lower-
 | 8.6, Ampere (`sm_86`) | RTX 3090, A40, RTX A6000, RTX 3080, A10 | `ampere_sm86` | Gluon `cp.async` + `mma_v2` (wide 128-row FiLM `K=32`), 6 MiB L2-safe unbanded set fusion, window sharing, pipelined D2H |
 | Any other | For example Turing (`sm_75`) | `cuda_sm<major><minor>` | None: portable Triton and PyTorch |
 
-The CUDA path needs the `triton` package. Gluon (`triton.experimental.gluon`) and Triton's `TensorDescriptor` are optional. The recording of the encode as a CUDA graph ([CUDA graphs](#cuda-graphs)) applies to every CUDA GPU.
+ObsSplat supports three CUDA execution tiers selected automatically via `obssplat/utils/triton_compat.py` (or explicitly via `--backend {auto,triton,pytorch}` / `OBSSPLAT_BACKEND`):
+
+1. **`triton+gluon` (Linux, Triton ≥ 3.8.0):** Specialized Gluon + TMA + WGMMA/`mma_v2` kernels on Hopper (`sm_90a`), Blackwell (`sm_120`), Ada (`sm_89`), and Ampere (`sm_80`, `sm_86`), plus CUDA graph capture for small windows.
+2. **Portable `triton` (Linux Triton 3.6/3.7, Windows `triton-windows`, or non-specialized GPUs):** Automatically disables Gluon and TMA descriptors (and CUDA graphs on Windows), uses a memory-efficient per-clip BF16 RVRT encoder, and runs portable Triton kernels (> 57 dB PSNR parity with `triton+gluon`).
+3. **Pure `pytorch` CUDA (`--backend pytorch`, or automatic fallback on Windows when Triton is absent or fails its ~1 ms CUDA smoke probe):** Zero Triton dependency. Uses chunked BF16/FP32 PyTorch attention, chunked IART alignment, chunked `ScaleHead`, and in-place scatter splatting (> 57 dB PSNR parity with `triton+gluon`).
+
+`EncodeGraphs` capture ([CUDA graphs](#cuda-graphs)) is disabled automatically on Windows and Pure PyTorch CUDA, and checks live free GPU memory headroom before capturing so shared ComfyUI sessions do not hit `cudaMalloc` failures.
 
 ## How a kernel is selected
 
@@ -151,19 +157,20 @@ Ampere shares the same `cp.async` + warp-level `mma_v2` ISA as Ada, so it reuses
 
 On any other CUDA GPU, and wherever a specialized kernel does not apply, ObsSplat runs the Triton kernels without a capability check together with PyTorch's BF16 convolutions and matrix products. The portable Triton kernels cover the RAFT iterations and upsampling, the window stacks, the guided alignment, the IART warps, the motion packing, the spline evaluation, the splat and set fusion, the FiLM epilogue, the RGB finish, the scale head and the output packing. The rest of the model runs in PyTorch under BF16 autocast. The geometry and accumulation rules are the same as on the specialized paths.
 
-## Optional Gluon and TensorDescriptor imports
+## Optional Gluon, Triton < 3.8, Windows and Pure PyTorch CUDA
 
-Gluon and `triton.tools.tensor_descriptor.TensorDescriptor` are imported inside `try` blocks. A standard Triton build without them imports the package cleanly, and each op takes its Triton or PyTorch path. From [`obssplat/models/decoders/film.py`](https://github.com/latrixlabs/obs-splat/blob/main/obssplat/models/decoders/film.py):
+Gluon (`triton.experimental.gluon`) and `triton.tools.tensor_descriptor.TensorDescriptor` are gated centrally in [`obssplat/utils/triton_compat.py`](https://github.com/latrixlabs/obs-splat/blob/main/obssplat/utils/triton_compat.py). On Triton versions below `3.8.0` and on Windows (`sys.platform == "win32"`), Gluon and TMA descriptors are disabled automatically before any Gluon module is imported, preventing compile-time failures on older Triton releases or `triton-windows`.
 
-```python
-try:
-    from obssplat.models.decoders.film_hopper import film_conv as film_conv
-    from obssplat.models.decoders.film_hopper import film_stack as film_stack
-except ImportError:  # Triton versions without Gluon im2col descriptors
-    film_conv = film_stack = None
-```
+Environment overrides for debugging or pinning behavior:
 
-Some guards also catch `AttributeError`, for Triton versions whose Gluon lacks a function. `tests/unit/test_triton_compat.py` hides `triton.experimental.gluon` and `triton.tools.tensor_descriptor` and checks that the window attention and window stack modules still import. `obssplat info` reports the state as `gluon=available` or `gluon=unavailable (standard fallback)`.
+| Variable | Values | Default |
+|---|---|---|
+| `OBSSPLAT_BACKEND` | `auto`, `triton`, `pytorch` | `auto` |
+| `OBSSPLAT_GLUON` | `0`, `1` | `1` on Linux with Triton ≥ 3.8.0; `0` otherwise |
+| `OBSSPLAT_TMA` | `0`, `1` | `1` on Linux with Triton ≥ 3.8.0; `0` otherwise |
+| `OBSSPLAT_CUDA_GRAPHS` | `0`, `1` | `1` on Linux Triton backends; `0` on Windows and Pure PyTorch |
+
+`tests/unit/test_triton_compat.py` verifies both the version/platform guard matrix and AST-level Triton portability across every `@triton.jit` kernel in the package. `obssplat info` reports the active `cuda_backend`, `gluon_available` (with reason), `tma_available`, and `cuda_graphs_available`.
 
 Nothing compiles at import time. Triton compiles a kernel on its first launch and keeps the binary in its own cache, so the first call in a new process takes longer than the following ones.
 
