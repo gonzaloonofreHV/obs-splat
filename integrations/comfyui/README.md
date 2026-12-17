@@ -41,15 +41,16 @@ Drag and drop any JSON file from [`workflows/`](workflows/) directly onto the Co
 
 | Workflow | Nodes Required | Purpose |
 |---|---|---|
-| [`workflows/obssplat_video_upscale_core.json`](workflows/obssplat_video_upscale_core.json) | Built-in ComfyUI core video nodes only | Zero extra custom nodes: `LoadVideo` → `ObsSplatUpscale` (`×4` space, `×2` time, auto-tiling) → `SaveVideo` |
-| [`workflows/obssplat_video_upscale_vhs.json`](workflows/obssplat_video_upscale_vhs.json) | [ComfyUI-VideoHelperSuite](https://github.com/Kosinkadink/ComfyUI-VideoHelperSuite) | Standard Wan / LTX video pipeline with audio passthrough |
-| [`workflows/obssplat_roi_zoom_vhs.json`](workflows/obssplat_roi_zoom_vhs.json) | [ComfyUI-VideoHelperSuite](https://github.com/Kosinkadink/ComfyUI-VideoHelperSuite) | Low-VRAM `×8` Region-of-Interest zoom upscale on a specific LR bounding box |
+| [`workflows/obssplat_video_upscale_core.json`](workflows/obssplat_video_upscale_core.json) | Built-in ComfyUI core video nodes only | Zero extra custom nodes: `LoadVideo` → `ObsSplatStabilize` → `ObsSplatUpscale` (`×4` space, `×2` time, auto-tiling) → `SaveVideo` |
+| [`workflows/obssplat_video_upscale_vhs.json`](workflows/obssplat_video_upscale_vhs.json) | [ComfyUI-VideoHelperSuite](https://github.com/Kosinkadink/ComfyUI-VideoHelperSuite) | Standard Wan / LTX video pipeline with pre-upscale stabilization and audio passthrough |
+| [`workflows/obssplat_roi_zoom_vhs.json`](workflows/obssplat_roi_zoom_vhs.json) | [ComfyUI-VideoHelperSuite](https://github.com/Kosinkadink/ComfyUI-VideoHelperSuite) | Pre-stabilized low-VRAM `×8` Region-of-Interest zoom upscale on a specific LR bounding box |
 
 ## Included Nodes
 
 | Node | Inputs | Outputs | Description |
 |---|---|---|---|
 | **ObsSplat Load Model (+ LoRA)** (`ObsSplatLoader`) | `weights_path` (optional), `device`, optional `lora_path`, `lora_scale`, `backend` (`auto` / `triton` / `pytorch`), `auto_download`, `offload_to_cpu` | `OBSSPLAT_MODEL` | Resolves weights from `weights_path`, `ComfyUI/models/obssplat/`, `$OBSSPLAT_WEIGHTS`, or cache; auto-downloads verified `obssplat.safetensors` (77.2 MiB) when `auto_download=true`; merges LoRA in FP32 with zero inference overhead; offloads back to CPU between runs. |
+| **ObsSplat Video Stabilize** (`ObsSplatStabilize`) | `images`, optional `enabled`, `smoothing_radius`, `strength`, `border_mode` (`auto_crop_zoom` / `reflect` / `replicate` / `black`), `max_zoom`, `stabilize_rotation`, `scene_cut`, `scene_cut_threshold` | `IMAGE`, `crop_zoom` | Scene-cut-aware optical-flow (forward-backward LK + RANSAC) video stabilization designed to run **before** upscale/interpolation with single-pass FP32 cubic warp, automatic minimal border-free zoom, and an `enabled` bypass toggle. |
 | **ObsSplat Video Upscale** (`ObsSplatUpscale`) | `model`, `images`, `scale`, `time_scale`, optional `exposure`, `scene_cut`, `tile` (`0` = Auto VRAM), `overlap`, `halo` | `IMAGE`, `frame_count` | Constant-VRAM streaming upscale (`(T - 1) * time_scale + 1` output frames) with live progress bar, cancel/interrupt support, automatic `comfy.model_management` VRAM handoff, and auto-tiling. |
 | **ObsSplat ROI Zoom Upscale** (`ObsSplatUpscaleROI`) | `model`, `images`, `scale`, `time_scale`, `y0`, `x0`, `y1`, `x1`, optional `halo`, `tile`, `overlap` | `IMAGE`, `frame_count` | High-scale zoom (e.g. `×8`) on a specific LR bounding box with spatial context halo. |
 

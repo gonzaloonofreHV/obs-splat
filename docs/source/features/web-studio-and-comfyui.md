@@ -124,15 +124,16 @@ Drag any JSON file from [`integrations/comfyui/workflows/`](https://github.com/l
 
 | Workflow | Required packs | What it does |
 |---|---|---|
-| `obssplat_video_upscale_core.json` | **None** (100% built-in ComfyUI core nodes) | `LoadVideo` → `GetVideoComponents` → `ObsSplatLoader` → `ObsSplatUpscale` (×2 space, ×2 time, Auto VRAM tile) → `CreateVideo` → `SaveVideo` |
-| `obssplat_video_upscale_vhs.json` | [VideoHelperSuite](https://github.com/Kosinkadink/ComfyUI-VideoHelperSuite) | `VHS_LoadVideo` → `ObsSplatUpscale` (×4 space, ×2 time, Auto VRAM tile) → `VHS_VideoCombine` |
-| `obssplat_roi_zoom_vhs.json` | [VideoHelperSuite](https://github.com/Kosinkadink/ComfyUI-VideoHelperSuite) | `VHS_LoadVideo` → `ObsSplatUpscaleROI` (×8 zoom on a crop) → `VHS_VideoCombine` |
+| `obssplat_video_upscale_core.json` | **None** (100% built-in ComfyUI core nodes) | `LoadVideo` → `GetVideoComponents` → `ObsSplatStabilize` → `ObsSplatUpscale` (×4 space, ×2 time, Auto VRAM tile) → `CreateVideo` → `SaveVideo` |
+| `obssplat_video_upscale_vhs.json` | [VideoHelperSuite](https://github.com/Kosinkadink/ComfyUI-VideoHelperSuite) | `VHS_LoadVideo` → `ObsSplatStabilize` → `ObsSplatUpscale` (×4 space, ×2 time, Auto VRAM tile) → `VHS_VideoCombine` |
+| `obssplat_roi_zoom_vhs.json` | [VideoHelperSuite](https://github.com/Kosinkadink/ComfyUI-VideoHelperSuite) | `VHS_LoadVideo` → `ObsSplatStabilize` → `ObsSplatUpscaleROI` (×8 zoom on a crop) → `VHS_VideoCombine` |
 
 ### Nodes
 
 | Node (class) | Inputs | Outputs |
 |---|---|---|
 | ObsSplat Load Model (+ LoRA) (`ObsSplatLoader`) | `weights_path`, `device`, `backend`; optional `lora_path`, `lora_scale`, `auto_download`, `offload_to_cpu` | `model` (`OBSSPLAT_MODEL`) |
+| ObsSplat Video Stabilize (`ObsSplatStabilize`) | `images`; optional `enabled`, `smoothing_radius`, `strength`, `border_mode`, `max_zoom`, `stabilize_rotation`, `scene_cut`, `scene_cut_threshold` | `images` (`IMAGE`), `crop_zoom` (`FLOAT`) |
 | ObsSplat Video Upscale (`ObsSplatUpscale`) | `model`, `images`, `scale`, `time_scale`; optional `exposure`, `scene_cut`, `tile`, `overlap`, `halo` | `images` (`IMAGE`), `frame_count` (`INT`) |
 | ObsSplat ROI Zoom Upscale (`ObsSplatUpscaleROI`) | `model`, `images`, `scale`, `time_scale`, `y0`, `x0`, `y1`, `x1`; optional `halo`, `tile`, `overlap` | `images` (`IMAGE`), `frame_count` (`INT`) |
 

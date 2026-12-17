@@ -114,11 +114,17 @@ def test_comfyui_nodes_roundtrip(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
         NODE_CLASS_MAPPINGS,
         NODE_DISPLAY_NAME_MAPPINGS,
         ObsSplatLoader,
+        ObsSplatStabilize,
         ObsSplatUpscale,
         ObsSplatUpscaleROI,
     )
 
-    assert set(NODE_CLASS_MAPPINGS) == {"ObsSplatLoader", "ObsSplatUpscale", "ObsSplatUpscaleROI"}
+    assert set(NODE_CLASS_MAPPINGS) == {
+        "ObsSplatLoader",
+        "ObsSplatStabilize",
+        "ObsSplatUpscale",
+        "ObsSplatUpscaleROI",
+    }
     assert set(NODE_DISPLAY_NAME_MAPPINGS) == set(NODE_CLASS_MAPPINGS)
 
     # Verify progress bar + interrupt hook wiring with a mock comfy runtime
@@ -154,6 +160,11 @@ def test_comfyui_nodes_roundtrip(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     assert float(out_imgs.min()) >= 0.0 and float(out_imgs.max()) <= 1.0
     assert progress_calls and progress_calls[-1] == (5, 5)
     assert len(interrupt_checks) >= 1
+
+    stab_imgs, zoom = ObsSplatStabilize().run(imgs, enabled=True, smoothing_radius=3)
+    assert stab_imgs.shape == imgs.shape and zoom >= 1.0
+    bypass_imgs, zoom_off = ObsSplatStabilize().run(imgs, enabled=False)
+    assert bypass_imgs is imgs and zoom_off == 1.0
 
     roi_imgs, roi_count = ObsSplatUpscaleROI().run(
         model, imgs, scale=2, time_scale=1, y0=4, x0=4, y1=12, x1=16, tile=0
