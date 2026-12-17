@@ -6,30 +6,32 @@ Works on **Linux and Windows** (including ComfyUI Portable), with **Triton 3.6 /
 
 ## Installation
 
-### Linux / Standard Python Environment
+### ComfyUI Manager (Recommended)
 
-1. Install `obs-splat` in your ComfyUI Python environment:
-   ```bash
-   pip install -U obs-splat
-   ```
-2. Symlink or copy this directory into `ComfyUI/custom_nodes/ComfyUI-ObsSplat`:
-   ```bash
-   git clone https://github.com/latrixlabs/obs-splat.git
-   ln -s "$PWD/obs-splat/integrations/comfyui" /path/to/ComfyUI/custom_nodes/ComfyUI-ObsSplat
-   ```
-3. Restart ComfyUI. The nodes appear under **`video/ObsSplat`**.
+Use the dedicated standalone ComfyUI Manager & Comfy Registry repository: **[`https://github.com/latrixlabs/ComfyUI-ObsSplat`](https://github.com/latrixlabs/ComfyUI-ObsSplat)**.
 
-### Windows (ComfyUI Portable / Embedded Python)
+- **Install via Git URL:** Open **ComfyUI Manager → Install via Git URL**, paste `https://github.com/latrixlabs/ComfyUI-ObsSplat`, and restart ComfyUI.
+- **Custom Nodes Manager:** Search for **`ObsSplat`** and click **Install**.
+- ComfyUI automatically discovers the bundled workflows under **Workflow → Browse Templates → ComfyUI-ObsSplat**.
+
+### Manual Install — Linux / Standard Python Environment
+
+```bash
+cd /path/to/ComfyUI/custom_nodes
+git clone https://github.com/latrixlabs/ComfyUI-ObsSplat.git
+pip install -r ComfyUI-ObsSplat/requirements.txt
+```
+
+### Manual Install — Windows (ComfyUI Portable / Embedded Python)
 
 Run from your `ComfyUI_windows_portable` root folder:
 
 ```powershell
-.\python_embeded\python.exe -m pip install -U obs-splat
-git clone https://github.com/latrixlabs/obs-splat.git
-xcopy /E /I obs-splat\integrations\comfyui ComfyUI\custom_nodes\ComfyUI-ObsSplat
+git clone https://github.com/latrixlabs/ComfyUI-ObsSplat.git ComfyUI\custom_nodes\ComfyUI-ObsSplat
+.\python_embeded\python.exe -m pip install -r ComfyUI\custom_nodes\ComfyUI-ObsSplat\requirements.txt
 ```
 
-Restart ComfyUI.
+Restart ComfyUI. The nodes appear under **`video/ObsSplat`**.
 
 > **Windows & Triton compatibility note:** You do **not** need to upgrade PyTorch or Triton. In `v0.1.1+`, `backend = "auto"` automatically disables experimental Gluon/TMA kernels and CUDA graphs on Windows and Triton `< 3.8`, probes `triton-windows` with a 1 ms smoke check, and falls back seamlessly to the Pure PyTorch CUDA backend if Triton is missing or cannot compile. You can also select `backend = "pytorch"` directly on **ObsSplat Load Model (+ LoRA)** at any time.
 

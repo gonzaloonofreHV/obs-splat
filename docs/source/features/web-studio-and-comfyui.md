@@ -91,31 +91,32 @@ Unlike `obssplat ui`, the entrypoint falls back to the CPU when no GPU is presen
 
 ## ComfyUI
 
-The repository's `integrations/comfyui/` directory is a ComfyUI custom node package with **Linux and Windows Portable** support, automatic VRAM-aware tiling, native ComfyUI progress bar and cancel support, automatic CPU offloading, and three drag-and-drop workflows.
+ObsSplat ships a dedicated ComfyUI Manager & Comfy Registry node pack at [`latrixlabs/ComfyUI-ObsSplat`](https://github.com/latrixlabs/ComfyUI-ObsSplat) (also mirrored in `integrations/comfyui/`) with **Linux and Windows Portable** support, automatic VRAM-aware tiling, native ComfyUI progress bar and cancel support, automatic CPU offloading, and three auto-discovered example workflows.
 
-### Installation (Linux & Windows Portable)
+### Installation (ComfyUI Manager, Linux & Windows Portable)
 
-1. Install `obs-splat>=0.1.1` into ComfyUI's Python environment (no Triton or PyTorch upgrade required — works with Triton 3.6/3.7, `triton-windows`, or Pure PyTorch CUDA):
+1. **ComfyUI Manager (Recommended):** Open **ComfyUI Manager → Install via Git URL** (or search **`ObsSplat`** in Custom Nodes Manager) and enter:
+
+   ```text
+   https://github.com/latrixlabs/ComfyUI-ObsSplat
+   ```
+
+   ComfyUI Manager automatically installs `obs-splat>=0.1.1` from `requirements.txt` (no Triton or PyTorch upgrade required — works with Triton 3.6/3.7, `triton-windows`, or Pure PyTorch CUDA).
+
+2. **Manual install (Linux / Windows ComfyUI Portable):**
 
    ```bash
    # Linux / standard venv ComfyUI:
-   pip install -U obs-splat
+   cd /path/to/ComfyUI/custom_nodes
+   git clone https://github.com/latrixlabs/ComfyUI-ObsSplat.git
+   pip install -r ComfyUI-ObsSplat/requirements.txt
 
    # Windows ComfyUI Portable (run from the ComfyUI_windows_portable folder):
-   .\python_embeded\python.exe -m pip install -U obs-splat
+   git clone https://github.com/latrixlabs/ComfyUI-ObsSplat.git ComfyUI\custom_nodes\ComfyUI-ObsSplat
+   .\python_embeded\python.exe -m pip install -r ComfyUI\custom_nodes\ComfyUI-ObsSplat\requirements.txt
    ```
 
-2. Link or copy `integrations/comfyui` into ComfyUI's `custom_nodes` directory:
-
-   ```bash
-   git clone https://github.com/latrixlabs/obs-splat.git
-   # Linux:
-   ln -s "$PWD/obs-splat/integrations/comfyui" /path/to/ComfyUI/custom_nodes/ComfyUI-ObsSplat
-   # Windows PowerShell:
-   Copy-Item -Recurse obs-splat\integrations\comfyui C:\ComfyUI_windows_portable\ComfyUI\custom_nodes\ComfyUI-ObsSplat
-   ```
-
-3. Restart ComfyUI. The nodes appear under `video/ObsSplat`. With `auto_download=True` (default), `obssplat.safetensors` (77.2 MiB, SHA-256 verified) downloads automatically on first use — or place it manually in `ComfyUI/models/obssplat/obssplat.safetensors`.
+3. Restart ComfyUI. The nodes appear under `video/ObsSplat`, and the bundled workflows appear automatically under **Workflow → Browse Templates → ComfyUI-ObsSplat**. With `auto_download=True` (default), `obssplat.safetensors` (77.2 MiB, SHA-256 verified) downloads automatically on first use — or place it manually in `ComfyUI/models/obssplat/obssplat.safetensors`.
 
 ### Ready-to-Import Workflows
 
