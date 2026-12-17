@@ -124,9 +124,9 @@ Drag any JSON file from [`integrations/comfyui/workflows/`](https://github.com/l
 
 | Workflow | Required packs | What it does |
 |---|---|---|
-| `obssplat_video_upscale_core.json` | **None** (100% built-in ComfyUI core nodes) | `LoadVideo` → `GetVideoComponents` → `ObsSplatStabilize` → `ObsSplatUpscale` (×4 space, ×2 time, Auto VRAM tile) → `CreateVideo` → `SaveVideo` |
-| `obssplat_video_upscale_vhs.json` | [VideoHelperSuite](https://github.com/Kosinkadink/ComfyUI-VideoHelperSuite) | `VHS_LoadVideo` → `ObsSplatStabilize` → `ObsSplatUpscale` (×4 space, ×2 time, Auto VRAM tile) → `VHS_VideoCombine` |
-| `obssplat_roi_zoom_vhs.json` | [VideoHelperSuite](https://github.com/Kosinkadink/ComfyUI-VideoHelperSuite) | `VHS_LoadVideo` → `ObsSplatStabilize` → `ObsSplatUpscaleROI` (×8 zoom on a crop) → `VHS_VideoCombine` |
+| `obssplat_video_upscale_core.json` | **None** (100% built-in ComfyUI core nodes) | `LoadVideo` → `GetVideoComponents` → `ObsSplatUpscale` (×4 space, ×2 time, Auto VRAM tile) → `ObsSplatStabilize` → `CreateVideo` → `SaveVideo` |
+| `obssplat_video_upscale_vhs.json` | [VideoHelperSuite](https://github.com/Kosinkadink/ComfyUI-VideoHelperSuite) | `VHS_LoadVideo` → `ObsSplatUpscale` (×4 space, ×2 time, Auto VRAM tile) → `ObsSplatStabilize` → `VHS_VideoCombine` |
+| `obssplat_roi_zoom_vhs.json` | [VideoHelperSuite](https://github.com/Kosinkadink/ComfyUI-VideoHelperSuite) | `VHS_LoadVideo` → `ObsSplatUpscaleROI` (×8 zoom on a crop) → `ObsSplatStabilize` → `VHS_VideoCombine` |
 
 ### Nodes
 
