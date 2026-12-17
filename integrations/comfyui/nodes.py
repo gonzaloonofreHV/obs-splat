@@ -676,7 +676,7 @@ def stabilize_video_frames(
 
 
 class ObsSplatStabilize:
-    """Scene-cut-aware video stabilization designed to run BEFORE ObsSplat upscale/interpolation."""
+    """Scene-cut-aware video stabilization designed to run AFTER ObsSplat upscale/interpolation."""
 
     CATEGORY = "video/ObsSplat"
     RETURN_TYPES = ("IMAGE", "FLOAT")
@@ -694,7 +694,7 @@ class ObsSplatStabilize:
                     "BOOLEAN",
                     {
                         "default": True,
-                        "tooltip": "Enable/disable stabilization without rewiring the workflow",
+                        "tooltip": "Master on/off switch for stabilization (off = zero-copy passthrough; leave off for videos with static text/subtitles)",
                     },
                 ),
                 "smoothing_radius": (
@@ -738,7 +738,7 @@ class ObsSplatStabilize:
                     "BOOLEAN",
                     {
                         "default": True,
-                        "tooltip": "Compensate camera roll in addition to X/Y translation",
+                        "tooltip": "Compensate camera roll when enabled=true (use 'enabled' above to turn stabilization off completely)",
                     },
                 ),
                 "scene_cut": (
