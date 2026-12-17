@@ -104,11 +104,12 @@ def test_studio_engine_preview_upscale_cache_and_diagnostics(tmp_path: Path):
     assert "ObsSplat" in diag and "LoRA:" in diag
 
 
-def test_comfyui_nodes_roundtrip(tmp_path: Path):
+def test_comfyui_nodes_roundtrip(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     w_path, lo_path = _tiny_weights_and_lora(tmp_path)
     comfy_parent = str(ROOT / "integrations")
     if comfy_parent not in sys.path:
         sys.path.insert(0, comfy_parent)
+    import comfyui.nodes as comfy_nodes
     from comfyui import (
         NODE_CLASS_MAPPINGS,
         NODE_DISPLAY_NAME_MAPPINGS,
@@ -120,18 +121,83 @@ def test_comfyui_nodes_roundtrip(tmp_path: Path):
     assert set(NODE_CLASS_MAPPINGS) == {"ObsSplatLoader", "ObsSplatUpscale", "ObsSplatUpscaleROI"}
     assert set(NODE_DISPLAY_NAME_MAPPINGS) == set(NODE_CLASS_MAPPINGS)
 
-    (model,) = ObsSplatLoader().load(str(w_path), device="cpu", lora_path=str(lo_path), lora_scale=0.8)
+    # Verify progress bar + interrupt hook wiring with a mock comfy runtime
+    progress_calls: list[tuple[int, int]] = []
+    interrupt_checks: list[int] = []
+
+    class _FakeProgress:
+        def __init__(self, total: int):
+            self.total = total
+
+        def update_absolute(self, value: int, total: int | None = None):
+            progress_calls.append((value, total or self.total))
+
+    class _FakeUtils:
+        ProgressBar = _FakeProgress
+
+    class _FakeMM:
+        @staticmethod
+        def throw_exception_if_processing_interrupted():
+            interrupt_checks.append(1)
+
+    monkeypatch.setattr(comfy_nodes, "_comfy_utils", _FakeUtils)
+    monkeypatch.setattr(comfy_nodes, "_comfy_mm", _FakeMM)
+
+    (model,) = ObsSplatLoader().load(
+        str(w_path), device="cpu", lora_path=str(lo_path), lora_scale=0.8, backend="pytorch"
+    )
     imgs = torch.rand(3, 16, 16, 3, dtype=torch.float32)
 
-    out_imgs, count = ObsSplatUpscale().run(model, imgs, scale=2, time_scale=2, scene_cut="off")
+    out_imgs, count = ObsSplatUpscale().run(model, imgs, scale=2, time_scale=2, scene_cut="off", tile=0)
     assert count == 5 and out_imgs.shape == (5, 32, 32, 3)
     assert out_imgs.dtype == torch.float32
     assert float(out_imgs.min()) >= 0.0 and float(out_imgs.max()) <= 1.0
+    assert progress_calls and progress_calls[-1] == (5, 5)
+    assert len(interrupt_checks) >= 1
 
     roi_imgs, roi_count = ObsSplatUpscaleROI().run(
-        model, imgs, scale=2, time_scale=1, y0=4, x0=4, y1=12, x1=16
+        model, imgs, scale=2, time_scale=1, y0=4, x0=4, y1=12, x1=16, tile=0
     )
     assert roi_count == 3 and roi_imgs.shape == (3, 16, 24, 3)
+
+
+def test_comfyui_workflow_json_validity():
+    import json
+
+    comfy_parent = str(ROOT / "integrations")
+    if comfy_parent not in sys.path:
+        sys.path.insert(0, comfy_parent)
+    from comfyui import NODE_CLASS_MAPPINGS
+
+    wf_dir = ROOT / "integrations/comfyui/workflows"
+    expected = {
+        "obssplat_video_upscale_core.json",
+        "obssplat_video_upscale_vhs.json",
+        "obssplat_roi_zoom_vhs.json",
+    }
+    found = {p.name for p in wf_dir.glob("*.json")}
+    assert expected.issubset(found)
+
+    for name in sorted(expected):
+        data = json.loads((wf_dir / name).read_text(encoding="utf-8"))
+        nodes = {n["id"]: n for n in data["nodes"]}
+        assert any(n["type"] in NODE_CLASS_MAPPINGS for n in nodes.values()), f"no ObsSplat node in {name}"
+        for link in data["links"]:
+            _, orig_id, _, tgt_id, _, _ = link
+            assert orig_id in nodes and tgt_id in nodes, f"broken link {link} in {name}"
+        for n in nodes.values():
+            if n["type"] in NODE_CLASS_MAPPINGS:
+                cls = NODE_CLASS_MAPPINGS[n["type"]]
+                it = cls.INPUT_TYPES()
+                widget_specs = [
+                    spec
+                    for section in ("required", "optional")
+                    for _, spec in it.get(section, {}).items()
+                    if spec[0] not in ("OBSSPLAT_MODEL", "IMAGE")
+                ]
+                assert len(n["widgets_values"]) == len(widget_specs), (
+                    f"{name}: {n['type']} widget count mismatch"
+                )
 
 
 def test_public_release_artifacts_and_version_consistency():
